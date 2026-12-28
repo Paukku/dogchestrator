@@ -1,0 +1,106 @@
+import subprocess
+
+import pytest
+
+import test_runner
+from schemas.task_result import CoderResult, SourceFile, TesterResult
+
+CODE = CoderResult(files=[SourceFile(path="src/dog.ts", content="code")])
+TESTS = TesterResult(files=[SourceFile(path="src/dog.test.ts", content="test")])
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    monkeypatch.setattr(test_runner.config, "RUNS_DIR", tmp_path / "runs")
+    vitest = tmp_path / "node_modules" / "vitest" / "vitest.mjs"
+    vitest.parent.mkdir(parents=True)
+    vitest.touch()
+    return tmp_path
+
+
+def fake_vitest(monkeypatch, project, returncode, output=""):
+    """Replace Vitest and check that the files exist while it runs."""
+
+    def run(command, **kwargs):
+        assert (project / "src" / "dog.ts").read_text() == "code"
+        assert (project / "src" / "dog.test.ts").read_text() == "test"
+        return subprocess.CompletedProcess(command, returncode, output)
+
+    monkeypatch.setattr(test_runner.subprocess, "run", run)
+
+
+def test_files_stay_when_tests_pass(monkeypatch, project):
+    fake_vitest(monkeypatch, project, 0)
+
+    assert test_runner.run_tests(CODE, TESTS, project) == ""
+    assert (project / "src" / "dog.ts").exists()
+
+
+def test_files_are_removed_when_tests_fail(monkeypatch, project):
+    fake_vitest(monkeypatch, project, 1, "name is wrong")
+
+    assert test_runner.run_tests(CODE, TESTS, project) == "name is wrong"
+    assert not (project / "src" / "dog.ts").exists()
+    assert not (project / "src" / "dog.test.ts").exists()
+
+
+def test_timeout_is_an_error_and_removes_files(monkeypatch, project):
+    def run(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(test_runner.subprocess, "run", run)
+
+    assert "did not finish" in test_runner.run_tests(CODE, TESTS, project)
+    assert not (project / "src" / "dog.ts").exists()
+
+
+def write_existing(project):
+    existing = project / "src" / "dog.ts"
+    existing.parent.mkdir()
+    existing.write_text("original")
+    return existing
+
+
+def test_replaced_file_is_backed_up_when_tests_pass(monkeypatch, project):
+    existing = write_existing(project)
+    fake_vitest(monkeypatch, project, 0)
+
+    assert test_runner.run_tests(CODE, TESTS, project) == ""
+    assert existing.read_text() == "code"
+    [backup] = (project / "runs").glob("*/src/dog.ts")
+    assert backup.read_text() == "original"
+
+
+def test_replaced_file_is_restored_when_tests_fail(monkeypatch, project):
+    existing = write_existing(project)
+    fake_vitest(monkeypatch, project, 1, "name is wrong")
+
+    test_runner.run_tests(CODE, TESTS, project)
+
+    assert existing.read_text() == "original"
+    assert not (project / "src" / "dog.test.ts").exists()
+    assert list((project / "runs").iterdir()) == []
+
+
+def test_file_that_agents_have_not_seen_is_not_replaced(monkeypatch, project):
+    existing = write_existing(project)
+    monkeypatch.setattr("project_context.MAX_SOURCE_LENGTH", 3)
+
+    error = test_runner.run_tests(CODE, TESTS, project)
+
+    assert "was not shown" in error
+    assert existing.read_text() == "original"
+
+
+@pytest.mark.parametrize(
+    "path", ["../evil.ts", "src/../../evil.ts", "C:/evil.ts", "package.json"]
+)
+def test_files_outside_src_are_not_allowed(project, path):
+    files = [SourceFile(path=path, content="")]
+
+    assert "not allowed" in test_runner.find_path_problem(files, project)
+
+
+def test_missing_vitest_is_reported(tmp_path):
+    with pytest.raises(FileNotFoundError, match="npm install"):
+        test_runner.run_tests(CODE, TESTS, tmp_path)

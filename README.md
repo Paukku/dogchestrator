@@ -1,0 +1,69 @@
+# Dogchestrator
+
+An agent orchestrator that takes a software requirement through planning,
+tests and implementation. Its first target project is Barkestry, a small
+dog breeding game built with React and TypeScript.
+
+## Status
+
+Early development. `main.py` runs the whole workflow with local models. The
+first version covers game logic only, not React components.
+
+Agents see the TypeScript files in `src/` and can change them. Old versions of
+changed files are kept in `runs/`.
+
+Generated code runs on your computer with your permissions when it is tested.
+Files are kept in the target project only if the tests pass.
+
+## Workflow
+
+1. Requirement, written by a person
+2. Architect: plan and acceptance criteria
+3. Approval by a person
+4. Tester: tests written from the plan
+5. Approval of the tests by a person
+6. Coder: implementation, at most three attempts
+7. Test run: decides whether the work is accepted
+
+## Getting started (Windows)
+
+Requires Python 3.12, Node.js and [Ollama](https://ollama.com).
+
+```powershell
+ollama pull qwen3:8b
+ollama pull qwen2.5-coder:7b
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+python main.py
+```
+
+The agents work on a separate project, by default a folder named `barkestry`
+next to this one. To use another one, set `TARGET_PROJECT_DIR`. The project
+needs:
+
+- a `PROJECT.md` that describes it, see [examples/PROJECT.md](examples/PROJECT.md)
+- Vitest: run `npm install --save-dev vitest` in its folder
+- TypeScript code in `src/`
+
+Run the tests with `python -m pytest`. They do not need Ollama.
+
+To change settings, copy `.env.example` to `.env` and edit it.
+
+## Structure
+
+| Path | Purpose |
+|---|---|
+| `agents/` | One module per agent |
+| `llm/client.py` | Model interface and the Ollama client |
+| `pipeline.py` | Order of the steps, approval and retry limit |
+| `test_runner.py` | Saves generated files and runs Vitest |
+| `changes.py` | Shows what a generated file would change |
+| `project_context.py` | Target project facts given to agents |
+| `schemas/` | Structured results the agents return |
+| `examples/` | An example of a target project description |
+
+## Use of AI
+
+AI assistants are used in building this project, including its initial
+scaffolding, and the code is reviewed before it is committed.

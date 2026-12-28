@@ -1,0 +1,102 @@
+import pytest
+from pydantic import ValidationError
+
+from agents.tester import find_test_problem, write_tests
+from llm.client import ModelError
+from schemas.task_result import ArchitectResult, SourceFile, TesterResult
+
+PLAN = ArchitectResult(
+    summary="Create a dog",
+    assumptions=[],
+    files_to_inspect=[],
+    implementation_plan=["Add createDog"],
+    acceptance_criteria=["A dog has a name"],
+    risks=[],
+    questions=[],
+)
+
+GOOD_TEST = """
+import { createDog } from "./createDog";
+expect(createDog("Rex").name).toBe("Rex");
+"""
+
+
+def make_result(content, path="src/domain/createDog.test.ts"):
+    return TesterResult(files=[SourceFile(path=path, content=content)])
+
+
+RESULT = make_result(GOOD_TEST)
+
+
+class FakeClient:
+    """Stands in for a real model, so tests need no Ollama."""
+
+    def __init__(self, *results):
+        self.results = results or (RESULT,)
+        self.calls = []
+
+    def generate(self, system, user, schema):
+        self.calls.append((system, user, schema))
+        return self.results[len(self.calls) - 1]
+
+
+def test_tester_gets_plan_and_project_context():
+    client = FakeClient()
+
+    result = write_tests(PLAN, client, "React and TypeScript")
+
+    _, user_prompt, schema = client.calls[0]
+    assert result == RESULT
+    assert "Add createDog" in user_prompt
+    assert "A dog has a name" in user_prompt
+    assert "React and TypeScript" in user_prompt
+    assert schema is TesterResult
+
+
+def test_good_tests_have_no_problem():
+    assert find_test_problem(RESULT) == ""
+    assert find_test_problem(
+        make_result(GOOD_TEST.replace(".toBe", ".not.toBe"))
+    ) == ""
+
+
+@pytest.mark.parametrize(
+    "tests, problem",
+    [
+        (make_result("it('works', () => {})"), "check nothing"),
+        (make_result(GOOD_TEST.replace("toBe", "toBeObject")), "toBeObject"),
+        (make_result(GOOD_TEST.replace("./", "../")), "must import"),
+        (make_result(GOOD_TEST, "src/domain/createDog.ts"), "not a test file"),
+    ],
+)
+def test_broken_tests_are_found(tests, problem):
+    assert problem in find_test_problem(tests)
+
+
+def test_tester_gets_the_problem_and_tries_again():
+    client = FakeClient(make_result("nothing here"), RESULT)
+
+    assert write_tests(PLAN, client, "context") == RESULT
+    assert "check nothing" in client.calls[1][1]
+    assert "nothing here" in client.calls[1][1]
+
+
+def test_code_from_the_tester_is_dropped():
+    answer = make_result(GOOD_TEST)
+    answer.files.append(SourceFile(path="src/domain/createDog.ts", content="x"))
+
+    assert write_tests(PLAN, FakeClient(answer), "context") == RESULT
+
+
+def test_tester_gives_up_after_three_tries():
+    client = FakeClient(*[make_result("nothing here")] * 3)
+
+    with pytest.raises(ModelError, match="check nothing"):
+        write_tests(PLAN, client, "context")
+
+    assert len(client.calls) == 3
+
+
+def test_result_without_files_is_invalid():
+    with pytest.raises(ValidationError):
+        TesterResult(files=[])
