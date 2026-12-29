@@ -1,5 +1,7 @@
 # Dogchestrator
 
+[![Tests](https://github.com/Paukku/dogchestrator/actions/workflows/tests.yml/badge.svg)](https://github.com/Paukku/dogchestrator/actions/workflows/tests.yml)
+
 An agent orchestrator that takes a software requirement through planning,
 tests and implementation. Its first target project is Barkestry, a small
 dog breeding game built with React and TypeScript.
