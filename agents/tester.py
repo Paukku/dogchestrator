@@ -31,6 +31,11 @@ so that your tests pass.
 
 You must:
 - Cover every acceptance criterion with at least one test.
+- Turn every example in the original requirement into a test with exactly
+  the same numbers.
+- Call existing functions only with the parameters that they have.
+- If a result has a limit, also test a case that stays clear of the limit,
+  so that the expected value is not the limit itself.
 - Test behavior that can be seen from outside, not internal details.
 - Import everything you use, including the test functions. With Vitest:
   import { describe, expect, it } from "vitest";
@@ -53,7 +58,7 @@ You must:
 Important restrictions:
 - Do NOT write the implementation, only tests.
 - Do NOT leave tests empty or as comments for later.
-- Do NOT test things the plan does not mention.
+- Do NOT test things that the requirement and the plan do not mention.
 - Do NOT test arguments of the wrong type, such as {} as Dog. TypeScript
   prevents them.
 - Do NOT import libraries that the project description does not name.
@@ -61,6 +66,44 @@ Important restrictions:
 Return complete test files using the requested JSON structure.
 Each path is relative to the project root.
 """
+
+
+def find_missing_example(requirement: str, tests: TesterResult) -> str:
+    """Return the first example of the requirement that no test covers.
+
+    Examples have the form "a dog with energy 5 gets energy 0".
+    """
+    content = "\n".join(file.content for file in tests.files)
+    for example in re.finditer(r"with (\w+) (\d+) gets (\w+) (\d+)", requirement):
+        for number in (example[2], example[4]):
+            if not re.search(rf"(?<![\w.-]){number}(?![\w.])", content):
+                return example[0]
+    return ""
+
+
+def find_unasked_error(
+    requirement: str, tests: TesterResult, sources: dict[str, str]
+) -> str:
+    """Return the path of a new test file that expects an unasked error."""
+    if re.search(r"error|throw|allowed|reject|invalid", requirement, re.I):
+        return ""
+    for file in tests.files:
+        if file.path not in sources and "toThrow" in file.content:
+            return file.path
+    return ""
+
+
+def fix_quotes(file: SourceFile) -> SourceFile:
+    """Escape apostrophes in test names, such as 'the dog's energy'."""
+
+    def fix(match: re.Match) -> str:
+        name = re.sub(r"(?<!\\)'", r"\'", match[2])
+        return f"{match[1]}'{name}'{match[3]}"
+
+    pattern = r"\b((?:it|test|describe)\()'(.*)'(,\s*(?:async\s*)?\()"
+    return SourceFile(
+        path=file.path, content=re.sub(pattern, fix, file.content)
+    )
 
 
 def find_test_problem(tests: TesterResult) -> str:
@@ -137,6 +180,7 @@ def fix_imports(file: SourceFile, sources: dict[str, str]) -> SourceFile:
 
 
 def write_tests(
+    requirement: str,
     plan: ArchitectResult,
     client: ModelClient | None = None,
     project_context: str | None = None,
@@ -152,6 +196,7 @@ def write_tests(
 
     user_prompt = (
         f"# Project description\n{project_context}\n\n"
+        f"# Original requirement\n{requirement}\n\n"
         f"# Approved plan\n{plan.model_dump_json(indent=2)}\n\n"
         f"# Allowed checks\n{', '.join(ALLOWED_CHECKS)}"
     )
@@ -164,10 +209,21 @@ def write_tests(
         test_files = [f for f in result.files if f.path.endswith(".test.ts")]
         if test_files:
             result = TesterResult(
-                files=[fix_imports(f, sources or {}) for f in test_files]
+                files=[
+                    fix_quotes(fix_imports(f, sources or {}))
+                    for f in test_files
+                ]
             )
 
         problem = find_test_problem(result)
+        if not problem:
+            if example := find_missing_example(requirement, result):
+                problem = f'No test for the example "{example}". Add one.'
+            elif path := find_unasked_error(requirement, result, sources or {}):
+                problem = (
+                    f"{path} expects an error with toThrow, but the requirement "
+                    "does not mention errors. Remove that test."
+                )
         if not problem:
             return result
 

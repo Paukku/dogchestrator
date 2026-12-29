@@ -17,6 +17,7 @@ Your responsibility is to write the implementation for an approved plan
 so that the given tests pass.
 
 You must:
+- Follow the original requirement if the plan differs from it.
 - Make every test pass, including exact names and error messages.
 - Put each file where the tests import it from.
 - Export everything the tests import.
@@ -42,6 +43,7 @@ def _format_files(files: list[SourceFile]) -> str:
 
 
 def write_code(
+    requirement: str,
     plan: ArchitectResult,
     tests: TesterResult,
     error: str = "",
@@ -58,6 +60,7 @@ def write_code(
 
     user_prompt = (
         f"# Project description\n{project_context}\n\n"
+        f"# Original requirement\n{requirement}\n\n"
         f"# Approved plan\n{plan.model_dump_json(indent=2)}\n\n"
         f"# Tests\n{_format_files(tests.files)}"
     )

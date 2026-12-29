@@ -43,9 +43,9 @@ def approve_plan(result):
     return ask_yes("Approve the plan?")
 
 
-def make_tests(plan_result):
+def make_tests(requirement, plan_result):
     print("\nTester is writing tests...")
-    return write_tests(plan_result)
+    return write_tests(requirement, plan_result)
 
 
 def approve_tests(tests):
@@ -64,11 +64,11 @@ def approve_tests(tests):
     return ask_yes("Approve the tests?")
 
 
-def make_code(plan_result, tests, error, previous_code):
+def make_code(requirement, plan_result, tests, error, previous_code):
     if error:
         print(f"\nThe attempt failed:\n{error}")
     print("\nCoder is writing code...")
-    return write_code(plan_result, tests, error, previous_code)
+    return write_code(requirement, plan_result, tests, error, previous_code)
 
 
 def check_code(code, tests):

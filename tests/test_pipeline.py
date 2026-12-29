@@ -7,7 +7,7 @@ def run_with(test_results, approved=True, tests_approved=True):
     results = iter(test_results)
     received_errors = []
 
-    def fake_write_code(plan, tests, error, previous_code):
+    def fake_write_code(requirement, plan, tests, error, previous_code):
         received_errors.append(error)
         return "koodi"
 
@@ -15,7 +15,7 @@ def run_with(test_results, approved=True, tests_approved=True):
         "Luo koira",
         plan=lambda requirement: "suunnitelma",
         approve=lambda plan: approved,
-        write_tests=lambda plan: "testit",
+        write_tests=lambda requirement, plan: "testit",
         approve_tests=lambda tests: tests_approved,
         write_code=fake_write_code,
         run_tests=lambda code, tests: next(results),
@@ -40,7 +40,7 @@ def test_rejected_tests_stop():
 def test_unusable_answer_costs_one_attempt():
     received = []
 
-    def write_code(plan, tests, error, previous_code):
+    def write_code(requirement, plan, tests, error, previous_code):
         received.append((error, previous_code))
         if len(received) == 2:
             raise ModelError("huono vastaus")
@@ -51,7 +51,7 @@ def test_unusable_answer_costs_one_attempt():
         "Luo koira",
         plan=lambda requirement: "suunnitelma",
         approve=lambda plan: True,
-        write_tests=lambda plan: "testit",
+        write_tests=lambda requirement, plan: "testit",
         approve_tests=lambda tests: True,
         write_code=write_code,
         run_tests=lambda code, tests: next(results),

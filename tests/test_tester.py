@@ -1,7 +1,14 @@
 import pytest
 from pydantic import ValidationError
 
-from agents.tester import find_test_problem, fix_imports, write_tests
+from agents.tester import (
+    find_missing_example,
+    find_test_problem,
+    find_unasked_error,
+    fix_imports,
+    fix_quotes,
+    write_tests,
+)
 from llm.client import ModelError
 from schemas.task_result import ArchitectResult, SourceFile, TesterResult
 
@@ -43,10 +50,11 @@ class FakeClient:
 def test_tester_gets_plan_and_project_context():
     client = FakeClient()
 
-    result = write_tests(PLAN, client, "React and TypeScript")
+    result = write_tests("A dog barks", PLAN, client, "React and TypeScript")
 
     _, user_prompt, schema = client.calls[0]
     assert result == RESULT
+    assert "A dog barks" in user_prompt
     assert "Add createDog" in user_prompt
     assert "A dog has a name" in user_prompt
     assert "React and TypeScript" in user_prompt
@@ -76,7 +84,7 @@ def test_broken_tests_are_found(tests, problem):
 def test_tester_gets_the_problem_and_tries_again():
     client = FakeClient(make_result("nothing here"), RESULT)
 
-    assert write_tests(PLAN, client, "context") == RESULT
+    assert write_tests("A dog barks", PLAN, client, "context") == RESULT
     assert "check nothing" in client.calls[1][1]
     assert "nothing here" in client.calls[1][1]
 
@@ -106,6 +114,40 @@ def test_wrong_import_is_fixed():
     assert fix_imports(fixed, sources) == fixed
 
 
+def test_missing_example_is_found():
+    requirement = "Energy has a limit: a dog with energy 90 gets energy 100."
+    weak = make_result("energy: 80 toBe(100)")
+    good = make_result("energy: 90 toBe(100)")
+
+    assert find_missing_example(requirement, weak) == (
+        "with energy 90 gets energy 100"
+    )
+    assert find_missing_example(requirement, good) == ""
+    assert find_missing_example("Dogs bark.", weak) == ""
+
+
+def test_error_that_nobody_asked_for_is_found():
+    tests = make_result("expect(() => play(dog)).toThrow()", "src/play.test.ts")
+
+    assert find_unasked_error("Add play.", tests, {}) == "src/play.test.ts"
+    assert find_unasked_error("No name is not allowed.", tests, {}) == ""
+    assert find_unasked_error("Add play.", tests, {"src/play.test.ts": ""}) == ""
+
+
+def test_apostrophe_in_a_test_name_is_escaped():
+    file = SourceFile(
+        path="dog.test.ts",
+        content="it('keeps the dog's name', () => {});\nit('barks', () => {});",
+    )
+
+    fixed = fix_quotes(file)
+
+    assert fixed.content == (
+        "it('keeps the dog\\'s name', () => {});\nit('barks', () => {});"
+    )
+    assert fix_quotes(fixed) == fixed
+
+
 def test_argument_of_the_wrong_type_is_found():
     tests = make_result(GOOD_TEST + "expect(() => play({} as Dog)).toThrow()")
 
@@ -116,14 +158,14 @@ def test_code_from_the_tester_is_dropped():
     answer = make_result(GOOD_TEST)
     answer.files.append(SourceFile(path="src/domain/createDog.ts", content="x"))
 
-    assert write_tests(PLAN, FakeClient(answer), "context") == RESULT
+    assert write_tests("A dog barks", PLAN, FakeClient(answer), "context") == RESULT
 
 
 def test_tester_gives_up_after_three_tries():
     client = FakeClient(*[make_result("nothing here")] * 3)
 
     with pytest.raises(ModelError, match="check nothing"):
-        write_tests(PLAN, client, "context")
+        write_tests("A dog barks", PLAN, client, "context")
 
     assert len(client.calls) == 3
 

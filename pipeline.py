@@ -19,7 +19,7 @@ def run_pipeline(
     if not approve(plan_result):
         return PipelineResult(status="rejected")
 
-    tests = write_tests(plan_result)
+    tests = write_tests(requirement, plan_result)
 
     if not approve_tests(tests):
         return PipelineResult(status="tests_rejected")
@@ -29,7 +29,7 @@ def run_pipeline(
 
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            code = write_code(plan_result, tests, error, code)
+            code = write_code(requirement, plan_result, tests, error, code)
         except ModelError as model_error:
             # An unusable answer costs one attempt, not the whole run.
             error = str(model_error)
