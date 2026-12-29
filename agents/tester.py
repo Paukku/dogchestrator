@@ -1,10 +1,11 @@
+import posixpath
 import re
 from pathlib import PurePosixPath
 
 import config
 from llm.client import ModelClient, ModelError, OllamaClient
-from project_context import load_project_context
-from schemas.task_result import ArchitectResult, TesterResult
+from project_context import load_project_context, read_sources
+from schemas.task_result import ArchitectResult, SourceFile, TesterResult
 
 MAX_TRIES = 3
 
@@ -53,6 +54,8 @@ Important restrictions:
 - Do NOT write the implementation, only tests.
 - Do NOT leave tests empty or as comments for later.
 - Do NOT test things the plan does not mention.
+- Do NOT test arguments of the wrong type, such as {} as Dog. TypeScript
+  prevents them.
 - Do NOT import libraries that the project description does not name.
 
 Return complete test files using the requested JSON structure.
@@ -61,7 +64,7 @@ Each path is relative to the project root.
 
 
 def find_test_problem(tests: TesterResult) -> str:
-    """Return why the tests cannot work with any code, or "" if none is found."""
+    """Return why the tests are not usable, or "" if no problem is found."""
     for file in tests.files:
         name = PurePosixPath(file.path).name
         if not name.endswith(".test.ts"):
@@ -81,13 +84,63 @@ def find_test_problem(tests: TesterResult) -> str:
         module = "./" + name.removesuffix(".test.ts")
         if not re.search(rf"from\s+['\"]{re.escape(module)}['\"]", file.content):
             return f'{file.path} must import the tested code from "{module}".'
+
+        if "{} as" in file.content:
+            return (
+                f"{file.path} tests an argument of the wrong type. "
+                "TypeScript prevents that, so remove the test."
+            )
     return ""
+
+
+def fix_imports(file: SourceFile, sources: dict[str, str]) -> SourceFile:
+    """Import existing names from the files that really export them.
+
+    Local models often import everything from one file and do not correct it
+    when told. The right file is known, so it can be fixed without a model.
+    sources are the existing files of the project, by relative path.
+    """
+    homes = {}
+    for path, content in sources.items():
+        exports = r"^export (?:function|const|class|interface|type) (\w+)"
+        for name in re.findall(exports, content, re.M):
+            homes[name] = path.removesuffix(".ts")
+
+    folder = posixpath.dirname(file.path)
+
+    def fix(match: re.Match) -> str:
+        module = posixpath.normpath(posixpath.join(folder, match["module"]))
+        kept, moved = [], []
+        for name in filter(None, (n.strip() for n in match["names"].split(","))):
+            home = homes.get(name, module)
+            if home == module:
+                kept.append(name)
+            else:
+                target = posixpath.relpath(home, folder)
+                if not target.startswith("."):
+                    target = f"./{target}"
+                moved.append(f"import {{ {name} }} from '{target}';")
+        if not moved:
+            return match[0]
+        if kept:
+            names = ", ".join(kept)
+            moved.insert(0, f"import {{ {names} }} from '{match['module']}';")
+        return "\n".join(moved)
+
+    pattern = (
+        r"import\s*\{(?P<names>[^}]*)\}\s*from\s*"
+        r"['\"](?P<module>\.[^'\"]*)['\"];?"
+    )
+    return SourceFile(
+        path=file.path, content=re.sub(pattern, fix, file.content)
+    )
 
 
 def write_tests(
     plan: ArchitectResult,
     client: ModelClient | None = None,
     project_context: str | None = None,
+    sources: dict[str, str] | None = None,
 ) -> TesterResult:
     """Write tests for an approved plan, before its code is written."""
 
@@ -95,6 +148,7 @@ def write_tests(
         client = OllamaClient(config.TESTER_MODEL, num_ctx=config.NUM_CTX)
     if project_context is None:
         project_context = load_project_context(config.TARGET_PROJECT_DIR)
+        sources = read_sources(config.TARGET_PROJECT_DIR)
 
     user_prompt = (
         f"# Project description\n{project_context}\n\n"
@@ -109,7 +163,9 @@ def write_tests(
         # Code that the Tester wrote is dropped. Writing it is the Coder's job.
         test_files = [f for f in result.files if f.path.endswith(".test.ts")]
         if test_files:
-            result = TesterResult(files=test_files)
+            result = TesterResult(
+                files=[fix_imports(f, sources or {}) for f in test_files]
+            )
 
         problem = find_test_problem(result)
         if not problem:

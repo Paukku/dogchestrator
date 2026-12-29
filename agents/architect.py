@@ -24,6 +24,7 @@ You must:
 
 Important restrictions:
 - Do NOT write source code.
+- Do NOT add rules, checks or effects that the requirement does not mention.
 - Do NOT modify files.
 - Do NOT execute commands.
 - Do NOT invent existing project files. Only files listed under

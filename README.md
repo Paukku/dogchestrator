@@ -46,6 +46,18 @@ needs:
 - Vitest: run `npm install --save-dev vitest` in its folder
 - TypeScript code in `src/`
 
+To work through a list of tasks instead of typing one, write them in
+`BACKLOG.md` of the target project, one per line, and run
+`python main.py --backlog`:
+
+```markdown
+- [ ] Rest a dog: Add a restDog function that gives a dog 20 more energy.
+```
+
+A person still approves every plan, test and commit. A task that
+fails can be tried again; otherwise the run stops there. The target project
+must be a Git repository.
+
 Run the tests with `python -m pytest`. They do not need Ollama.
 
 To change settings, copy `.env.example` to `.env` and edit it.
@@ -57,6 +69,7 @@ To change settings, copy `.env.example` to `.env` and edit it.
 | `agents/` | One module per agent |
 | `llm/client.py` | Model interface and the Ollama client |
 | `pipeline.py` | Order of the steps, approval and retry limit |
+| `backlog.py` | Runs the tasks of `BACKLOG.md` one by one |
 | `test_runner.py` | Saves generated files and runs Vitest |
 | `changes.py` | Shows what a generated file would change |
 | `project_context.py` | Target project facts given to agents |

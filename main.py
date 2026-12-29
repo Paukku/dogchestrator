@@ -1,8 +1,12 @@
+import argparse
+
 import config
 from agents.architect import analyze_requirement
 from agents.coder import write_code
 from agents.tester import write_tests
+from backlog import find_next_task, run_backlog
 from changes import describe_change, find_removed_tests
+from llm.client import ModelError
 from pipeline import run_pipeline
 from test_runner import find_path_problem, run_tests
 
@@ -76,26 +80,17 @@ def check_code(code, tests):
     return run_tests(code, tests)
 
 
-def main():
-    print("================================")
-    print("       DOGCHESTRATOR")
-    print("================================")
-
-    requirement = input("\nDescribe the software requirement:\n> ")
-
-    try:
-        result = run_pipeline(
-            requirement,
-            plan=plan,
-            approve=approve_plan,
-            write_tests=make_tests,
-            approve_tests=approve_tests,
-            write_code=make_code,
-            run_tests=check_code,
-        )
-    except Exception as error:
-        print(f"\nDogchestrator failed: {error}")
-        return
+def run_requirement(requirement):
+    """Run the whole workflow for one requirement. Return True if it passed."""
+    result = run_pipeline(
+        requirement,
+        plan=plan,
+        approve=approve_plan,
+        write_tests=make_tests,
+        approve_tests=approve_tests,
+        write_code=make_code,
+        run_tests=check_code,
+    )
 
     print("\n========== RESULT ==========")
     print(f"Status: {result.status}")
@@ -105,6 +100,59 @@ def main():
         print(f"Old versions of changed files are in {config.RUNS_DIR}")
     if result.last_error:
         print(f"Last error:\n{result.last_error}")
+    return result.status == "passed"
+
+
+def run_task(task):
+    print(f"\n########## TASK: {task.title} ##########")
+    print(task.requirement)
+    while not try_task(task):
+        if not ask_yes("The task is not done. Try it again?"):
+            return False
+    return True
+
+
+def try_task(task):
+    try:
+        return run_requirement(task.requirement)
+    except ModelError as error:
+        print(f"\nNo usable answer: {error}")
+        return False
+
+
+def approve_commit(task):
+    return ask_yes(f'Commit "{task.title}" and continue?')
+
+
+def work_through_backlog():
+    completed = run_backlog(config.TARGET_PROJECT_DIR, run_task, approve_commit)
+
+    print("\n========== BACKLOG ==========")
+    print(f"Completed tasks: {completed}")
+    next_task = find_next_task(config.TARGET_PROJECT_DIR)
+    print(f"Next: {next_task.title}" if next_task else "All tasks are done.")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--backlog",
+        action="store_true",
+        help="work through BACKLOG.md of the target project",
+    )
+    arguments = parser.parse_args()
+
+    print("================================")
+    print("       DOGCHESTRATOR")
+    print("================================")
+
+    try:
+        if arguments.backlog:
+            work_through_backlog()
+        else:
+            run_requirement(input("\nDescribe the software requirement:\n> "))
+    except Exception as error:
+        print(f"\nDogchestrator failed: {error}")
 
 
 if __name__ == "__main__":

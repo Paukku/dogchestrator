@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from agents.tester import find_test_problem, write_tests
+from agents.tester import find_test_problem, fix_imports, write_tests
 from llm.client import ModelError
 from schemas.task_result import ArchitectResult, SourceFile, TesterResult
 
@@ -79,6 +79,37 @@ def test_tester_gets_the_problem_and_tries_again():
     assert write_tests(PLAN, client, "context") == RESULT
     assert "check nothing" in client.calls[1][1]
     assert "nothing here" in client.calls[1][1]
+
+
+def test_wrong_import_is_fixed():
+    sources = {
+        "src/domain/createDog.ts": "export function createDog() {}",
+        "src/domain/dog.ts": "export interface Dog {}",
+    }
+    file = SourceFile(
+        path="src/domain/playWithDog.test.ts",
+        content=(
+            "import { expect } from 'vitest';\n"
+            "import { createDog, playWithDog } from './playWithDog';\n"
+            "import { Dog } from './dog';"
+        ),
+    )
+
+    fixed = fix_imports(file, sources)
+
+    assert fixed.content == (
+        "import { expect } from 'vitest';\n"
+        "import { playWithDog } from './playWithDog';\n"
+        "import { createDog } from './createDog';\n"
+        "import { Dog } from './dog';"
+    )
+    assert fix_imports(fixed, sources) == fixed
+
+
+def test_argument_of_the_wrong_type_is_found():
+    tests = make_result(GOOD_TEST + "expect(() => play({} as Dog)).toThrow()")
+
+    assert "wrong type" in find_test_problem(tests)
 
 
 def test_code_from_the_tester_is_dropped():
