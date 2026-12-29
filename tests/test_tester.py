@@ -3,6 +3,7 @@ from pydantic import ValidationError
 
 from agents.tester import (
     find_missing_example,
+    find_real_type_error,
     find_test_problem,
     find_unasked_error,
     fix_imports,
@@ -132,6 +133,31 @@ def test_error_that_nobody_asked_for_is_found():
     assert find_unasked_error("Add play.", tests, {}) == "src/play.test.ts"
     assert find_unasked_error("No name is not allowed.", tests, {}) == ""
     assert find_unasked_error("Add play.", tests, {"src/play.test.ts": ""}) == ""
+
+
+def test_only_type_errors_that_code_cannot_solve_are_found():
+    tests = make_result('createDog("Rex", "Husky", 5);', "src/play.test.ts")
+    other_plan = PLAN.model_copy(update={"implementation_plan": ["Add play"]})
+    missing = "src/play.test.ts(1,1): error TS2307: Cannot find module './play'."
+    arguments = "src/play.test.ts(1,27): error TS2554: Expected 2 arguments."
+    syntax = "src/play.test.ts(1,5): error TS1005: ',' expected."
+
+    assert find_real_type_error([missing], tests, other_plan) == ""
+    assert "TS2554" in find_real_type_error([missing, arguments], tests, other_plan)
+    # PLAN changes createDog itself, so it may get a new parameter.
+    assert find_real_type_error([arguments], tests, PLAN) == ""
+    assert "TS1005" in find_real_type_error([syntax], tests, PLAN)
+
+
+def test_tester_fixes_type_errors():
+    client = FakeClient(RESULT, RESULT)
+    answers = iter([["src/domain/createDog.test.ts(1,1): error TS1005: x"], []])
+
+    write_tests(
+        "A dog barks", PLAN, client, "context", None, lambda tests: next(answers)
+    )
+
+    assert "TS1005" in client.calls[1][1]
 
 
 def test_apostrophe_in_a_test_name_is_escaped():

@@ -104,3 +104,41 @@ def test_files_outside_src_are_not_allowed(project, path):
 def test_missing_vitest_is_reported(tmp_path):
     with pytest.raises(FileNotFoundError, match="npm install"):
         test_runner.run_tests(CODE, TESTS, tmp_path)
+
+
+@pytest.fixture
+def typed_project(project):
+    tsc = project / "node_modules" / "typescript" / "bin" / "tsc"
+    tsc.parent.mkdir(parents=True)
+    tsc.touch()
+    (project / "tsconfig.json").touch()
+    return project
+
+
+def test_type_error_stops_before_the_tests(monkeypatch, typed_project):
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 2, "error TS2554")
+
+    monkeypatch.setattr(test_runner.subprocess, "run", run)
+
+    error = test_runner.run_tests(CODE, TESTS, typed_project)
+
+    assert error == "error TS2554"
+    assert len(commands) == 1
+    assert not (typed_project / "src" / "dog.ts").exists()
+
+
+def test_type_check_of_tests_leaves_no_files(monkeypatch, typed_project):
+    line = "src/dog.test.ts(1,1): error TS1005: ',' expected."
+
+    def run(command, **kwargs):
+        assert (typed_project / "src" / "dog.test.ts").exists()
+        return subprocess.CompletedProcess(command, 2, f"{line}\nFound 1 error.")
+
+    monkeypatch.setattr(test_runner.subprocess, "run", run)
+
+    assert test_runner.find_type_errors(TESTS, typed_project) == [line]
+    assert not (typed_project / "src" / "dog.test.ts").exists()
