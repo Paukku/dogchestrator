@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from backlog import find_next_task, run_backlog
+from backlog import current_branch, find_next_task, run_backlog
 
 BACKLOG = """# Backlog
 
@@ -27,7 +27,7 @@ def project(tmp_path):
     (tmp_path / "BACKLOG.md").write_text(BACKLOG, encoding="utf-8")
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "dog.ts").write_text("dog", encoding="utf-8")
-    git(tmp_path, "init", "-q")
+    git(tmp_path, "init", "-q", "-b", "main")
     git(tmp_path, "config", "user.name", "Test")
     git(tmp_path, "config", "user.email", "test@example.com")
     git(tmp_path, "add", ".")
@@ -55,6 +55,28 @@ def test_every_task_gets_its_own_commit(project):
         "Start",
     ]
     assert git(project, "status", "--porcelain") == ""
+
+
+def test_commits_go_to_a_new_branch_instead_of_main(project):
+    run_backlog(project, lambda task: True, lambda task: True)
+
+    assert current_branch(project).startswith("agents/")
+    assert git(project, "log", "main", "--format=%s").splitlines() == ["Start"]
+    assert len(git(project, "branch").splitlines()) == 2
+
+
+def test_other_open_branch_is_used_as_it_is(project):
+    git(project, "switch", "-q", "-c", "my-branch")
+
+    run_backlog(project, lambda task: True, lambda task: True)
+
+    assert current_branch(project) == "my-branch"
+
+
+def test_failed_run_creates_no_branch(project):
+    run_backlog(project, lambda task: False, lambda task: True)
+
+    assert current_branch(project) == "main"
 
 
 def test_failed_task_stops_and_stays_open(project):

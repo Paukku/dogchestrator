@@ -56,7 +56,8 @@ To work through a list of tasks instead of typing one, write them in
 
 A person still approves every plan, test and commit. A task that
 fails can be tried again; otherwise the run stops there. The target project
-must be a Git repository.
+must be a Git repository. If `main` is open, the commits go to a new `agents/`
+branch, and nothing is pushed.
 
 Run the tests with `python -m pytest`. They do not need Ollama.
 

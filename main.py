@@ -4,7 +4,7 @@ import config
 from agents.architect import analyze_requirement
 from agents.coder import write_code
 from agents.tester import write_tests
-from backlog import find_next_task, run_backlog
+from backlog import current_branch, find_next_task, run_backlog
 from changes import describe_change, find_removed_tests
 from llm.client import ModelError
 from pipeline import run_pipeline
@@ -129,6 +129,7 @@ def work_through_backlog():
 
     print("\n========== BACKLOG ==========")
     print(f"Completed tasks: {completed}")
+    print(f"Branch: {current_branch(config.TARGET_PROJECT_DIR)}")
     next_task = find_next_task(config.TARGET_PROJECT_DIR)
     print(f"Next: {next_task.title}" if next_task else "All tasks are done.")
 

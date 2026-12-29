@@ -3,9 +3,11 @@
 import re
 import subprocess
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 BACKLOG_FILE = "BACKLOG.md"
+PROTECTED_BRANCHES = {"main", "master"}
 OPEN_TASK = re.compile(r"^- \[ \] (?P<title>[^:\n]+): (?P<requirement>.+)$", re.M)
 
 
@@ -37,6 +39,7 @@ def run_backlog(project_dir: Path, run_task, approve_commit) -> int:
 
     Stops at the first task that does not pass, because later tasks may need
     it, and when a commit is declined, so that tasks never get mixed up.
+    Commits never go to main: the first one creates a new branch if needed.
     """
     if _git(project_dir, "status", "--porcelain"):
         raise RuntimeError(
@@ -53,9 +56,21 @@ def run_backlog(project_dir: Path, run_task, approve_commit) -> int:
 
         if not approve_commit(task):
             break
+        _leave_main(project_dir)
         _git(project_dir, "add", "src", BACKLOG_FILE)
         _git(project_dir, "commit", "-m", task.title, "-m", task.requirement)
     return completed
+
+
+def current_branch(project_dir: Path) -> str:
+    return _git(project_dir, "branch", "--show-current")
+
+
+def _leave_main(project_dir: Path) -> None:
+    if current_branch(project_dir) in PROTECTED_BRANCHES:
+        name = f"agents/{datetime.now():%Y-%m-%d-%H%M%S}"
+        # Uncommitted changes follow along to the new branch.
+        _git(project_dir, "switch", "-c", name)
 
 
 def _git(project_dir: Path, *arguments: str) -> str:
