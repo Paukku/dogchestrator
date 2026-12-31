@@ -34,6 +34,7 @@ def test_returns_validated_answer(monkeypatch):
     assert answer == Answer(text="hi")
     assert sent["model"] == "some-model"
     assert sent["options"]["num_ctx"] == 1000
+    assert sent["options"]["num_predict"] == client_module.MAX_ANSWER_TOKENS
 
 
 def test_invalid_json_is_a_model_error(monkeypatch):
@@ -46,7 +47,7 @@ def test_invalid_json_is_a_model_error(monkeypatch):
 def test_cut_off_answer_is_a_model_error(monkeypatch):
     fake_ollama(monkeypatch, '{"text": "h', done_reason="length")
 
-    with pytest.raises(ModelError, match="ran out of context"):
+    with pytest.raises(ModelError, match="too long answer"):
         OllamaClient("some-model").generate("system", "user", Answer)
 
 
