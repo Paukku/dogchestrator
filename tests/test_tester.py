@@ -117,14 +117,26 @@ def test_wrong_import_is_fixed():
 
 def test_missing_example_is_found():
     requirement = "Energy has a limit: a dog with energy 90 gets energy 100."
-    weak = make_result("energy: 80 toBe(100)")
-    good = make_result("energy: 90 toBe(100)")
+    weak = make_result("it('rests', energy: 80 toBe(100)")
+    good = make_result("it('rests', energy: 90 toBe(100)")
 
     assert find_missing_example(requirement, weak) == (
         "with energy 90 gets energy 100"
     )
     assert find_missing_example(requirement, good) == ""
     assert find_missing_example("Dogs bark.", weak) == ""
+
+
+def test_example_must_be_in_one_test():
+    requirement = "A dog with hunger 0 gets hunger 10."
+    shared = "const dog = { energy: 100, hunger: 0 };\n"
+    old = "it('takes 10 energy', () => { expect(play(dog).energy).toBe(90); });\n"
+    other = "it('is hungry', () => { expect(play({ hunger: 50 }).hunger).toBe(60); });\n"
+    right = "it('is hungry', () => { expect(play(dog).hunger).toBe(10); });\n"
+
+    # The numbers 0 and 10 are in the file, but not in a test of hunger.
+    assert find_missing_example(requirement, make_result(shared + old + other))
+    assert not find_missing_example(requirement, make_result(shared + old + right))
 
 
 def test_error_that_nobody_asked_for_is_found():
