@@ -5,6 +5,10 @@ from typing import Protocol, TypeVar
 import ollama
 from pydantic import BaseModel, ValidationError
 
+# A model can get stuck writing without end. This is enough for every source
+# file that agents may see, so a longer answer is always a mistake.
+MAX_ANSWER_TOKENS = 4096
+
 ResultT = TypeVar("ResultT", bound=BaseModel)
 
 
@@ -52,12 +56,13 @@ class OllamaClient:
             options={
                 "temperature": self.temperature,
                 "num_ctx": self.num_ctx,
+                "num_predict": MAX_ANSWER_TOKENS,
             },
         )
 
         if response.done_reason == "length":
             raise ModelError(
-                f"{self.model} ran out of context (num_ctx={self.num_ctx})."
+                f"{self.model} wrote a too long answer that was cut off."
             )
 
         try:

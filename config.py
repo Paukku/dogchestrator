@@ -8,9 +8,9 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
 
-ARCHITECT_MODEL = os.getenv("ARCHITECT_MODEL", "qwen3:8b")
-TESTER_MODEL = os.getenv("TESTER_MODEL", "qwen2.5-coder:7b")
-CODER_MODEL = os.getenv("CODER_MODEL", "qwen2.5-coder:7b")
+ARCHITECT_MODEL = os.getenv("ARCHITECT_MODEL", "gemma4:12b")
+TESTER_MODEL = os.getenv("TESTER_MODEL", "gemma4:12b")
+CODER_MODEL = os.getenv("CODER_MODEL", "gemma4:12b")
 NUM_CTX = int(os.getenv("NUM_CTX", "16384"))
 
 # Old versions of replaced files are kept here.

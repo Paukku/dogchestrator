@@ -32,8 +32,7 @@ Files are kept in the target project only if the tests pass.
 Requires Python 3.12, Node.js and [Ollama](https://ollama.com).
 
 ```powershell
-ollama pull qwen3:8b
-ollama pull qwen2.5-coder:7b
+ollama pull gemma4:12b
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements-dev.txt
@@ -65,6 +64,10 @@ branch, and nothing is pushed.
 Run the tests with `python -m pytest`. They do not need Ollama.
 
 To change settings, copy `.env.example` to `.env` and edit it.
+
+The default model needs a graphics card with about 12 GB of memory. Each agent
+can use another model. In a small comparison of 18 attempts at writing tests,
+`gemma4:12b` gave good tests 17 times and `qwen2.5-coder:7b` 12 times.
 
 ## Structure
 
