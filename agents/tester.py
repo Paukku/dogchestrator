@@ -75,12 +75,28 @@ def find_missing_example(requirement: str, tests: TesterResult) -> str:
 
     Examples have the form "a dog with energy 5 gets energy 0".
     """
-    content = "\n".join(file.content for file in tests.files)
     for example in re.finditer(r"with (\w+) (\d+) gets (\w+) (\d+)", requirement):
-        for number in (example[2], example[4]):
-            if not re.search(rf"(?<![\w.-]){number}(?![\w.])", content):
-                return example[0]
+        if not any(_covers(file.content, *example.groups()[1:]) for file in tests.files):
+            return example[0]
     return ""
+
+
+def _covers(content: str, value: str, field: str, result: str) -> bool:
+    """Tell if one single test has both numbers and the field of the result."""
+    # Names of tests and comments do not check anything.
+    code = re.sub(r"""'[^'\n]*'|"[^"\n]*"|`[^`]*`|//.*""", "''", content)
+    # The first part is shared by the tests, such as a dog they all use.
+    shared, *blocks = re.split(r"^\s*(?:it|test)\b", code, flags=re.MULTILINE)
+
+    def has(text: str, word: str) -> bool:
+        return re.search(rf"(?<![\w.-]){word}(?![\w.])", text) is not None
+
+    return any(
+        has(block, result)
+        and re.search(rf"\b{field}\b", block)
+        and (has(block, value) or has(shared, value))
+        for block in blocks
+    )
 
 
 def find_unasked_error(
