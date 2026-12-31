@@ -1,11 +1,13 @@
 import posixpath
 import re
+from collections.abc import Callable
 from pathlib import PurePosixPath
 
 import config
 from llm.client import ModelClient, ModelError, OllamaClient
 from project_context import load_project_context, read_sources
 from schemas.task_result import ArchitectResult, SourceFile, TesterResult
+from test_runner import find_type_errors
 
 MAX_TRIES = 3
 
@@ -90,6 +92,33 @@ def find_unasked_error(
     for file in tests.files:
         if file.path not in sources and "toThrow" in file.content:
             return file.path
+    return ""
+
+
+def find_real_type_error(
+    errors: list[str], tests: TesterResult, plan: ArchitectResult
+) -> str:
+    """Return the first type error that writing the code cannot solve."""
+    contents = {file.path: file.content.splitlines() for file in tests.files}
+    steps = " ".join(plan.implementation_plan)
+
+    for error in errors:
+        match = re.match(r"(.+?)\((\d+),\d+\): error TS(\d+)", error)
+        if not match or match[1] not in contents:
+            continue
+        code = int(match[3])
+
+        # Syntax errors, and objects that lack a field of an existing type.
+        if code < 2000 or code in (2739, 2741):
+            return error
+
+        # A wrong number of arguments is fine only if the plan changes the
+        # function that is called.
+        if code == 2554:
+            line = contents[match[1]][int(match[2]) - 1]
+            called = re.findall(r"(\w+)\(", line)
+            if not any(name in steps for name in called):
+                return f"{error} In: {line.strip()}"
     return ""
 
 
@@ -185,6 +214,7 @@ def write_tests(
     client: ModelClient | None = None,
     project_context: str | None = None,
     sources: dict[str, str] | None = None,
+    check_types: Callable[[TesterResult], list[str]] | None = None,
 ) -> TesterResult:
     """Write tests for an approved plan, before its code is written."""
 
@@ -193,6 +223,7 @@ def write_tests(
     if project_context is None:
         project_context = load_project_context(config.TARGET_PROJECT_DIR)
         sources = read_sources(config.TARGET_PROJECT_DIR)
+        check_types = find_type_errors
 
     user_prompt = (
         f"# Project description\n{project_context}\n\n"
@@ -224,6 +255,8 @@ def write_tests(
                     f"{path} expects an error with toThrow, but the requirement "
                     "does not mention errors. Remove that test."
                 )
+        if not problem and check_types:
+            problem = find_real_type_error(check_types(result), result, plan)
         if not problem:
             return result
 
