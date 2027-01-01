@@ -295,6 +295,16 @@ def test_untyped_elements_and_unused_names_are_found():
     assert find_unused(["src/other.ts" + unused], tests) == ""
 
 
+def test_old_test_may_test_many_files_together():
+    path = "src/domain/kennelStory.test.ts"
+    story = make_result(GOOD_TEST, path)
+
+    assert "must import" in find_test_problem(story)
+    assert find_test_problem(story, old_files=[path]) == ""
+    client = FakeClient(story)
+    assert write_tests("Name it", PLAN, client, "", {path: GOOD_TEST}) == story
+
+
 def test_page_checks_need_jest_dom():
     content = GOOD_TEST + "expect(button).toBeDisabled();"
     page_test = make_result(content)

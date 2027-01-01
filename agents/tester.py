@@ -1,6 +1,6 @@
 import posixpath
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from pathlib import PurePosixPath
 
 import config
@@ -227,7 +227,9 @@ def fix_name(file: SourceFile) -> SourceFile:
 
 
 def find_test_problem(
-    tests: TesterResult, allowed_checks: Sequence[str] = ALLOWED_CHECKS
+    tests: TesterResult,
+    allowed_checks: Sequence[str] = ALLOWED_CHECKS,
+    old_files: Collection[str] = (),
 ) -> str:
     """Return why the tests are not usable, or "" if no problem is found."""
     for file in tests.files:
@@ -250,7 +252,10 @@ def find_test_problem(
                 )
 
         module = "./" + re.sub(r"\.test\.tsx?$", "", name)
-        if not re.search(rf"from\s+['\"]{re.escape(module)}['\"]", file.content):
+        # An old test may test many files together, and have no file of its own.
+        if file.path not in old_files and not re.search(
+            rf"from\s+['\"]{re.escape(module)}['\"]", file.content
+        ):
             return f'{file.path} must import the tested code from "{module}".'
 
         # queryBy returns null if nothing is found, and null is defined.
@@ -399,7 +404,7 @@ def write_tests(
         test_files = [f for f in kept if f.path not in new_paths] + test_files
         if test_files:
             result = TesterResult(files=test_files)
-            problem = find_test_problem(result, allowed_checks)
+            problem = find_test_problem(result, allowed_checks, sources)
         else:
             problem = (
                 "No usable test files. Return new files that end with "
