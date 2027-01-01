@@ -168,3 +168,35 @@ def test_forgotten_tests_are_found(monkeypatch, typed_project):
     assert dog.read_text() == "export interface Dog { name: string; }"
     # A field that is not in the plan is a mistake of the Tester.
     assert find("Add age") == {}
+
+
+def test_new_prop_is_found_in_old_tests(monkeypatch, typed_project):
+    card = typed_project / "src" / "Card.tsx"
+    card.parent.mkdir()
+    card.write_text("interface CardProps { name: string; }")
+    unknown = (
+        "src/dog.test.ts(1,1): error TS2322: Property 'color' does not exist on "
+        "type 'IntrinsicAttributes & CardProps'."
+    )
+    output = (
+        "src/Card.test.tsx(1,1): error TS2741: Property 'color' is missing in type\n"
+    )
+
+    def run(command, **kwargs):
+        return subprocess.CompletedProcess(command, 2, output)
+
+    monkeypatch.setattr(test_runner.subprocess, "run", run)
+
+    assert test_runner.find_forgotten_tests(
+        TESTS, [unknown], "Add color", typed_project
+    ) == {"src/Card.test.tsx": "color"}
+
+
+def test_start_and_end_of_a_long_error_are_kept(monkeypatch, project):
+    fake_vitest(monkeypatch, project, 1, "the cause" + "x" * 9000 + "1 failed")
+
+    error = test_runner.run_tests(CODE, TESTS, project)
+
+    assert error.startswith("the cause")
+    assert error.endswith("1 failed")
+    assert len(error) < 4100

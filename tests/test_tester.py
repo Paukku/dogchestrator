@@ -6,6 +6,7 @@ from agents.tester import (
     find_real_type_error,
     find_test_problem,
     find_unasked_error,
+    find_unused,
     fix_imports,
     fix_quotes,
     write_tests,
@@ -237,6 +238,70 @@ def test_rejected_tests_are_corrected():
     assert "expect(2)" in prompt
     # The old file stays although the Tester did not return it again.
     assert [f.path for f in result.files] == [old.path, RESULT.files[0].path]
+
+
+def test_component_test_gets_the_right_name():
+    content = """
+import { render, screen } from "@testing-library/react";
+import { Card } from "./Card";
+render(<Card />);
+expect(screen.getByText("Luna")).toBeDefined();
+"""
+    client = FakeClient(make_result(content, "src/Card.test.ts"))
+
+    result = write_tests("Show a card", PLAN, client, "context")
+
+    assert [file.path for file in result.files] == ["src/Card.test.tsx"]
+
+
+def test_check_that_always_passes_is_found():
+    content = """
+import { Card } from "./Card";
+expect(screen.queryByText("Luna (2)")).toBeDefined();
+"""
+    tests = make_result(content, "src/Card.test.tsx")
+
+    assert "always passes" in find_test_problem(tests)
+    good = content.replace("toBeDefined()", "toBe(null)")
+    assert find_test_problem(make_result(good, "src/Card.test.tsx")) == ""
+
+
+def test_unusable_answer_costs_one_try():
+    class FailsOnce(FakeClient):
+        def generate(self, system, user, schema):
+            result = super().generate(system, user, schema)
+            if len(self.calls) == 1:
+                raise ModelError("too long answer")
+            return result
+
+    client = FailsOnce(RESULT, RESULT)
+
+    assert write_tests("A dog barks", PLAN, client, "context") == RESULT
+    assert len(client.calls) == 2
+
+
+def test_untyped_elements_and_unused_names_are_found():
+    path = "src/Form.test.tsx"
+    tests = make_result("expect(select.value)", path)
+    start = f"{path}(1,8): error TS2339: Property"
+    value = f"{start} 'value' does not exist on type 'HTMLElement'."
+    field = f"{start} 'color' does not exist on type 'Dog'."
+    unused = "(1,8): error TS6133: 'father' is declared but its value is never read."
+
+    assert "HTMLSelectElement" in find_real_type_error([value], tests, PLAN)
+    # The Coder may add a field.
+    assert find_real_type_error([field], tests, PLAN) == ""
+    assert "'father'" in find_unused([path + unused], tests)
+    assert find_unused(["src/other.ts" + unused], tests) == ""
+
+
+def test_page_checks_need_jest_dom():
+    content = GOOD_TEST + "expect(button).toBeDisabled();"
+    page_test = make_result(content)
+    client = FakeClient(page_test)
+
+    assert write_tests("Show it", PLAN, client, "Uses jest-dom") == page_test
+    assert "toBeDisabled, which is not allowed" in find_test_problem(page_test)
 
 
 def test_apostrophe_in_a_test_name_is_escaped():

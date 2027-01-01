@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 import config
-from project_context import read_sources
+from project_context import CODE_ENDINGS, TEST_ENDINGS, read_sources
 from schemas.task_result import CoderResult, SourceFile, TesterResult
 
 TIMEOUT_SECONDS = 60
@@ -23,8 +23,8 @@ def find_path_problem(files: list[SourceFile], project_dir: Path) -> str:
     source_dir = (project_dir / "src").resolve()
     for file in files:
         path = (project_dir / file.path).resolve()
-        if not path.is_relative_to(source_dir) or path.suffix != ".ts":
-            return f"{file.path} is not allowed. Use a .ts file in src/."
+        if not path.is_relative_to(source_dir) or path.suffix not in CODE_ENDINGS:
+            return f"{file.path} is not allowed. Use a .ts or .tsx file in src/."
     return ""
 
 
@@ -61,10 +61,18 @@ def run_tests(
             ["node", str(vitest), "run", "--pool=threads"], project_dir, timeout
         )
         passed = error == ""
-        return error[-MAX_ERROR_LENGTH:]
+        return _shorten(error)
     finally:
         if not passed:
             _restore(files, project_dir, backup)
+
+
+def _shorten(error: str) -> str:
+    """Keep the start, which tells the cause, and the end, which sums it up."""
+    if len(error) <= MAX_ERROR_LENGTH:
+        return error
+    end = MAX_ERROR_LENGTH // 4
+    return f"{error[:MAX_ERROR_LENGTH - end]}\n...\n{error[-end:]}"
 
 
 def find_type_errors(
@@ -81,7 +89,7 @@ def find_type_errors(
 
     backup = _write(tests.files, project_dir)
     try:
-        output = _run_type_check(project_dir, TIMEOUT_SECONDS)
+        output = _run_type_check(project_dir, TIMEOUT_SECONDS, "--noUnusedLocals")
     finally:
         _restore(tests.files, project_dir, backup)
     return [line for line in output.splitlines() if ": error TS" in line]
@@ -109,7 +117,11 @@ def find_forgotten_tests(
     changed = {}
     fields = set()
     for error in errors:
-        match = re.search(r"'(\w+)' does not exist (?:in|on) type '(\w+)'", error)
+        match = re.search(
+            # A new prop is missing from "IntrinsicAttributes & DogCardProps".
+            r"'(\w+)' does not exist (?:in|on) type '(?:IntrinsicAttributes & )?(\w+)'",
+            error,
+        )
         # Only the plan may add fields. Others are mistakes of the Tester.
         if not match or not re.search(rf"\b{match[1]}\b", plan_text):
             continue
@@ -144,7 +156,7 @@ def find_forgotten_tests(
     for line in output.splitlines():
         if match := re.match(r"(\S.*?)\(\d+,\d+\): error TS", line):
             path = match[1]
-        if path.endswith(".test.ts") and "missing" in line:
+        if path.endswith(TEST_ENDINGS) and "missing" in line:
             found = re.findall(rf"\b({names})\b", line.split("missing", 1)[1])
             found += re.findall(rf"Property '({names})' is missing", line)
             if found:
@@ -189,13 +201,15 @@ def _restore(files: list[SourceFile], project_dir: Path, backup: Path) -> None:
     shutil.rmtree(backup, ignore_errors=True)
 
 
-def _run_type_check(project_dir: Path, timeout: int) -> str:
+def _run_type_check(project_dir: Path, timeout: int, *options: str) -> str:
     """Return type errors, or "" if there are none or no TypeScript."""
     tsc = project_dir / "node_modules" / "typescript" / "bin" / "tsc"
     if not tsc.is_file() or not (project_dir / "tsconfig.json").is_file():
         return ""
     return _run(
-        ["node", str(tsc), "--noEmit", "--pretty", "false"], project_dir, timeout
+        ["node", str(tsc), "--noEmit", "--pretty", "false", *options],
+        project_dir,
+        timeout,
     )
 
 
@@ -206,7 +220,8 @@ def _run(command: list[str], project_dir: Path, timeout: int) -> str:
         result = subprocess.run(
             command,
             cwd=project_dir,
-            env={**os.environ, "NO_COLOR": "1"},
+            # Without the limit, React Testing Library prints the whole page.
+            env={**os.environ, "NO_COLOR": "1", "DEBUG_PRINT_LIMIT": "0"},
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
