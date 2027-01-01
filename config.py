@@ -11,7 +11,7 @@ load_dotenv(ROOT / ".env")
 ARCHITECT_MODEL = os.getenv("ARCHITECT_MODEL", "gemma4:12b")
 TESTER_MODEL = os.getenv("TESTER_MODEL", "gemma4:12b")
 CODER_MODEL = os.getenv("CODER_MODEL", "gemma4:12b")
-NUM_CTX = int(os.getenv("NUM_CTX", "16384"))
+NUM_CTX = int(os.getenv("NUM_CTX", "32768"))
 
 # Old versions of replaced files are kept here.
 RUNS_DIR = ROOT / "runs"

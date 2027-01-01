@@ -5,9 +5,9 @@ from typing import Protocol, TypeVar
 import ollama
 from pydantic import BaseModel, ValidationError
 
-# A model can get stuck writing without end. This is enough for every source
-# file that agents may see, so a longer answer is always a mistake.
-MAX_ANSWER_TOKENS = 4096
+# A model can get stuck writing without end. This is enough for changing about
+# 24000 characters of code at once.
+MAX_ANSWER_TOKENS = 8192
 
 ResultT = TypeVar("ResultT", bound=BaseModel)
 
@@ -28,7 +28,7 @@ class OllamaClient:
     """Runs a local model through Ollama."""
 
     def __init__(
-        self, model: str, num_ctx: int = 8192, temperature: float = 0.2
+        self, model: str, num_ctx: int = 16384, temperature: float = 0.2
     ):
         self.model = model
         self.num_ctx = num_ctx
@@ -37,9 +37,9 @@ class OllamaClient:
     def generate(
         self, system: str, user: str, schema: type[ResultT]
     ) -> ResultT:
-        # Ollama silently drops the start of a prompt that is too long.
-        # A token is about three characters or more.
-        if (len(system) + len(user)) / 3 > self.num_ctx:
+        # Ollama silently drops the start of a prompt that is too long, and the
+        # answer needs room too. A token is about three characters.
+        if (len(system) + len(user)) / 3 + MAX_ANSWER_TOKENS > self.num_ctx:
             raise ModelError(
                 f"The prompt is too long for num_ctx={self.num_ctx}."
             )
