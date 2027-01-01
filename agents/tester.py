@@ -41,6 +41,7 @@ PAGE_CHECKS = [
     "toBeInTheDocument",
     "toBeDisabled",
     "toBeEnabled",
+    "toBeChecked",
     "toHaveTextContent",
     "toHaveValue",
     "toHaveDisplayValue",

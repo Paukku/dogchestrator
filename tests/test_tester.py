@@ -345,7 +345,7 @@ def test_one_test_shows_a_page_only_once():
 
 
 def test_page_checks_need_jest_dom():
-    content = GOOD_TEST + "expect(button).toBeDisabled();"
+    content = GOOD_TEST + "expect(button).toBeDisabled(); expect(radio).toBeChecked();"
     page_test = make_result(content)
     client = FakeClient(page_test)
 
