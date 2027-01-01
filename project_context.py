@@ -6,8 +6,9 @@ from pathlib import Path
 IGNORED_DIRS = {".git", ".venv", "node_modules", "dist", "__pycache__"}
 MAX_FILES = 200
 
-# About 3500 tokens, so that the rest of the prompt still fits.
-MAX_SOURCE_LENGTH = 12000
+# About 12000 tokens. With the default NUM_CTX, a plan, earlier tests or code
+# and a long answer still fit.
+MAX_SOURCE_LENGTH = 36000
 
 
 def list_files(project_dir: Path) -> list[str]:
@@ -38,6 +39,18 @@ def read_sources(project_dir: Path) -> dict[str, str]:
             sources[name] = content
             length += len(content)
     return sources
+
+
+def find_hidden_files(project_dir: Path) -> list[str]:
+    """Return the source files that did not fit, so agents cannot see them."""
+    sources = read_sources(project_dir)
+    return [
+        name
+        for name in list_files(project_dir)
+        if name.startswith("src/")
+        and name.endswith(".ts")
+        and name not in sources
+    ]
 
 
 def load_project_context(project_dir: Path) -> str:

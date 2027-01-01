@@ -8,6 +8,7 @@ from backlog import current_branch, find_next_task, run_backlog
 from changes import describe_change, find_removed_tests
 from llm.client import ModelError
 from pipeline import run_pipeline
+from project_context import find_hidden_files
 from test_runner import find_path_problem, run_tests
 
 
@@ -82,6 +83,10 @@ def check_code(code, tests):
 
 def run_requirement(requirement):
     """Run the whole workflow for one requirement. Return True if it passed."""
+    hidden = find_hidden_files(config.TARGET_PROJECT_DIR)
+    if hidden:
+        print_list("WARNING: too much code, agents cannot see these files", hidden)
+
     result = run_pipeline(
         requirement,
         plan=plan,
