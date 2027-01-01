@@ -172,6 +172,28 @@ def test_tester_fixes_type_errors():
     assert "TS1005" in client.calls[1][1]
 
 
+def test_tester_updates_forgotten_files_and_keeps_the_others():
+    forgotten = make_result(
+        'import { play } from "./play";\nexpect(play(1)).toBe(2);',
+        "src/domain/play.test.ts",
+    )
+    client = FakeClient(RESULT, forgotten)
+    answers = iter([{"src/domain/play.test.ts": "color"}, {}])
+
+    result = write_tests(
+        "Add color",
+        PLAN,
+        client,
+        "context",
+        None,
+        lambda tests: [],
+        lambda *arguments: next(answers),
+    )
+
+    assert "src/domain/play.test.ts lacks color" in client.calls[1][1]
+    assert result.files == RESULT.files + forgotten.files
+
+
 def test_apostrophe_in_a_test_name_is_escaped():
     file = SourceFile(
         path="dog.test.ts",
