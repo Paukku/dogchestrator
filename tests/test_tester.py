@@ -295,6 +295,13 @@ def test_untyped_elements_and_unused_names_are_found():
     assert find_unused(["src/other.ts" + unused], tests) == ""
 
 
+def test_missing_field_reminds_of_the_function_that_makes_objects():
+    path = "src/domain/createDog.test.ts"
+    error = f"{path}(3,7): error TS2741: Property 'sex' is missing in type"
+
+    assert "use it" in find_real_type_error([error], RESULT, PLAN)
+
+
 def test_old_test_may_test_many_files_together():
     path = "src/domain/kennelStory.test.ts"
     story = make_result(GOOD_TEST, path)
