@@ -278,6 +278,50 @@ def find_test_problem(
     return ""
 
 
+def fix_objects(file: SourceFile, sources: dict[str, str]) -> SourceFile:
+    """Make test objects with the function that the project has for them.
+
+    A project may have a function such as makeTestDog, which fills in the fields
+    of a Dog that a test does not give. Local models still write
+    "const dog: Dog = { name: 'Rex' }" and repeat it when told about the missing
+    fields. The object can be given to the function without a model.
+    """
+    content = file.content
+    for path, source in sources.items():
+        for name, kind in re.findall(r"^export function (makeTest(\w+))\(", source, re.M):
+            start = re.compile(rf"(?:const|let) \w+: {kind} = (?=\{{)")
+            position = 0
+            changed = False
+            while match := start.search(content, position):
+                position = match.end()
+                end = _find_closing_brace(content, position)
+                literal = content[position:end]
+                # "{ ...dog, age: 3 }" already has every field.
+                if end == -1 or re.match(r"\{\s*\.\.\.", literal):
+                    continue
+                content = f"{content[:position]}{name}({literal}){content[end:]}"
+                changed = True
+            if changed and not re.search(rf"import\s*\{{[^}}]*\b{name}\b", content):
+                module = posixpath.relpath(
+                    re.sub(r"\.tsx?$", "", path), posixpath.dirname(file.path)
+                )
+                if not module.startswith("."):
+                    module = f"./{module}"
+                content = f"import {{ {name} }} from '{module}';\n{content}"
+    return SourceFile(path=file.path, content=content)
+
+
+def _find_closing_brace(text: str, start: int) -> int:
+    """Return the index after the brace that closes the one at start, or -1."""
+    depth = 0
+    # Braces inside texts do not count.
+    for match in re.finditer(r"'[^'\n]*'|\"[^\"\n]*\"|[{}]", text[start:]):
+        depth += {"{": 1, "}": -1}.get(match[0], 0)
+        if depth == 0:
+            return start + match.end()
+    return -1
+
+
 def fix_imports(file: SourceFile, sources: dict[str, str]) -> SourceFile:
     """Import existing names from the files that really export them.
 
@@ -400,7 +444,7 @@ def write_tests(
         # Code that the Tester wrote is dropped. Writing it is the Coder's job.
         # So are old tests that it has not seen: it could only guess them.
         test_files = [
-            fix_quotes(fix_imports(file, sources))
+            fix_quotes(fix_imports(fix_objects(file, sources), sources))
             for file in map(fix_name, result.files)
             if file.path.endswith(TEST_ENDINGS)
             and posixpath.normpath(file.path) not in unseen

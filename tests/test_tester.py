@@ -8,6 +8,7 @@ from agents.tester import (
     find_unasked_error,
     find_unused,
     fix_imports,
+    fix_objects,
     fix_quotes,
     write_tests,
 )
@@ -293,6 +294,27 @@ def test_untyped_elements_and_unused_names_are_found():
     assert find_real_type_error([field], tests, PLAN) == ""
     assert "'father'" in find_unused([path + unused], tests)
     assert find_unused(["src/other.ts" + unused], tests) == ""
+
+
+def test_objects_are_made_with_the_function_of_the_project():
+    sources = {"src/domain/makeTestDog.ts": "export function makeTestDog(changes) {}"}
+    content = (
+        "const a: Dog = { name: '}', toy: { size: 1 } };\n"
+        "const b: Dog = { ...a, name: 'Rex' };\n"
+        "const c = { name: 'Rex' };"
+    )
+    file = SourceFile(path="src/components/Card.test.tsx", content=content)
+
+    fixed = fix_objects(file, sources)
+
+    assert fixed.content == (
+        "import { makeTestDog } from '../domain/makeTestDog';\n"
+        "const a: Dog = makeTestDog({ name: '}', toy: { size: 1 } });\n"
+        "const b: Dog = { ...a, name: 'Rex' };\n"
+        "const c = { name: 'Rex' };"
+    )
+    assert fix_objects(fixed, sources) == fixed
+    assert fix_objects(file, {}) == file
 
 
 # The code depends on how many fields are missing.
