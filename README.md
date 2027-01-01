@@ -11,7 +11,8 @@ dog breeding game built with React and TypeScript.
 Early development. `main.py` runs the whole workflow with local models. The
 first version covers game logic only, not React components.
 
-Agents see the TypeScript files in `src/` and can change them. Old versions of
+Agents see the TypeScript files in `src/` that matter most for the task and can
+change them. Of other files they see only what those export. Old versions of
 changed files are kept in `runs/`.
 
 Generated code runs on your computer with your permissions when it is tested.

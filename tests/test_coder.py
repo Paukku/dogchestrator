@@ -95,3 +95,28 @@ def test_only_tests_is_an_unusable_answer():
             FakeClient("src/dog.test.ts"),
             "context",
         )
+
+
+def test_coder_may_not_replace_a_file_it_has_not_seen(tmp_path, monkeypatch):
+    (tmp_path / "PROJECT.md").touch()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "dog.ts").write_text("x" * 20000, encoding="utf-8")
+    monkeypatch.setattr("agents.coder.config.TARGET_PROJECT_DIR", tmp_path)
+    monkeypatch.setattr("agents.coder.MAX_SOURCE_LENGTH", 15000)
+
+    with pytest.raises(ModelError, match="src/dog.ts exists but was not shown"):
+        write_code("A dog barks", PLAN, TESTS, client=FakeClient())
+
+
+def test_coder_gets_only_the_tests_that_fit(monkeypatch):
+    monkeypatch.setattr("agents.coder.MAX_TESTS_LENGTH", 20)
+    old = SourceFile(path="src/old.test.ts", content="expect(old.name)")
+    client = FakeClient()
+
+    tests = TesterResult(files=TESTS.files + [old])
+    write_code("A dog barks", PLAN, tests, client=client, project_context="context")
+
+    _, user_prompt, _ = client.calls[0]
+    assert "expect(dog.name)" in user_prompt
+    assert "expect(old.name)" not in user_prompt
+    assert "src/old.test.ts" in user_prompt

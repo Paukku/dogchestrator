@@ -18,17 +18,13 @@ MAX_ERROR_LENGTH = 4000
 def find_path_problem(files: list[SourceFile], project_dir: Path) -> str:
     """Return why the files cannot be saved, or "" if they can.
 
-    The paths come from a model, so they are not trusted. An existing file may
-    be replaced only if the agents have seen what is in it.
+    The paths come from a model, so they are not trusted.
     """
     source_dir = (project_dir / "src").resolve()
-    seen = {(project_dir / name).resolve() for name in read_sources(project_dir)}
     for file in files:
         path = (project_dir / file.path).resolve()
         if not path.is_relative_to(source_dir) or path.suffix != ".ts":
             return f"{file.path} is not allowed. Use a .ts file in src/."
-        if path.exists() and path not in seen:
-            return f"{file.path} exists but was not shown, so it stays as it is."
     return ""
 
 
