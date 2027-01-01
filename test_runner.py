@@ -1,6 +1,7 @@
 """Puts generated files into the target project and runs its tests."""
 
 import os
+import re
 import shutil
 import subprocess
 from datetime import datetime
@@ -64,7 +65,7 @@ def run_tests(
             ["node", str(vitest), "run", "--pool=threads"], project_dir, timeout
         )
         passed = error == ""
-        return error
+        return error[-MAX_ERROR_LENGTH:]
     finally:
         if not passed:
             _restore(files, project_dir, backup)
@@ -88,6 +89,71 @@ def find_type_errors(
     finally:
         _restore(tests.files, project_dir, backup)
     return [line for line in output.splitlines() if ": error TS" in line]
+
+
+def find_forgotten_tests(
+    tests: TesterResult,
+    errors: list[str],
+    plan_text: str,
+    project_dir: Path | None = None,
+) -> dict[str, str]:
+    """Return test files that lack a new field, with the field of each.
+
+    An old test that lacks a new field breaks only when the Coder has added
+    the field to its type. To see that in advance, the field is added to the
+    type for a moment. errors are the type errors of the new tests: they name
+    the fields that the types do not have yet.
+    """
+    if project_dir is None:
+        project_dir = config.TARGET_PROJECT_DIR
+    if find_path_problem(tests.files, project_dir):
+        return {}
+
+    sources = read_sources(project_dir)
+    changed = {}
+    fields = set()
+    for error in errors:
+        match = re.search(r"'(\w+)' does not exist (?:in|on) type '(\w+)'", error)
+        # Only the plan may add fields. Others are mistakes of the Tester.
+        if not match or not re.search(rf"\b{match[1]}\b", plan_text):
+            continue
+        field, type_name = match.groups()
+        if field in fields:
+            continue
+        pattern = rf"\binterface {type_name}\b[^{{]*{{"
+        for path, content in sources.items():
+            if re.search(pattern, content):
+                changed[path] = re.sub(
+                    pattern,
+                    lambda start: f"{start[0]} {field}: any;",
+                    changed.get(path, content),
+                )
+                fields.add(field)
+    if not fields:
+        return {}
+
+    files = tests.files + [
+        SourceFile(path=path, content=content) for path, content in changed.items()
+    ]
+    backup = _write(files, project_dir)
+    try:
+        output = _run_type_check(project_dir, TIMEOUT_SECONDS)
+    finally:
+        _restore(files, project_dir, backup)
+
+    names = "|".join(sorted(fields))
+    forgotten: dict[str, set[str]] = {}
+    path = ""
+    # The details of an error are on indented lines below it.
+    for line in output.splitlines():
+        if match := re.match(r"(\S.*?)\(\d+,\d+\): error TS", line):
+            path = match[1]
+        if path.endswith(".test.ts") and "missing" in line:
+            found = re.findall(rf"\b({names})\b", line.split("missing", 1)[1])
+            found += re.findall(rf"Property '({names})' is missing", line)
+            if found:
+                forgotten.setdefault(path, set()).update(found)
+    return {path: ", ".join(sorted(found)) for path, found in forgotten.items()}
 
 
 def _write(files: list[SourceFile], project_dir: Path) -> Path:
@@ -157,4 +223,4 @@ def _run(command: list[str], project_dir: Path, timeout: int) -> str:
 
     if result.returncode == 0:
         return ""
-    return result.stdout[-MAX_ERROR_LENGTH:] or "The tests failed."
+    return result.stdout or "The tests failed."

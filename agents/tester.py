@@ -7,7 +7,7 @@ import config
 from llm.client import ModelClient, ModelError, OllamaClient
 from project_context import load_project_context, read_sources
 from schemas.task_result import ArchitectResult, SourceFile, TesterResult
-from test_runner import find_type_errors
+from test_runner import find_forgotten_tests, find_type_errors
 
 MAX_TRIES = 3
 
@@ -231,6 +231,7 @@ def write_tests(
     project_context: str | None = None,
     sources: dict[str, str] | None = None,
     check_types: Callable[[TesterResult], list[str]] | None = None,
+    find_forgotten: Callable[..., dict[str, str]] | None = None,
 ) -> TesterResult:
     """Write tests for an approved plan, before its code is written."""
 
@@ -240,6 +241,7 @@ def write_tests(
         project_context = load_project_context(config.TARGET_PROJECT_DIR)
         sources = read_sources(config.TARGET_PROJECT_DIR)
         check_types = find_type_errors
+        find_forgotten = find_forgotten_tests
 
     user_prompt = (
         f"# Project description\n{project_context}\n\n"
@@ -249,6 +251,8 @@ def write_tests(
     )
 
     prompt = user_prompt
+    # Good files that are kept while the Tester updates the ones it forgot.
+    kept: list[SourceFile] = []
     for _ in range(MAX_TRIES):
         result = client.generate(SYSTEM_PROMPT, prompt, TesterResult)
 
@@ -262,6 +266,12 @@ def write_tests(
                 ]
             )
 
+        new_paths = {file.path for file in result.files}
+        result = TesterResult(
+            files=[f for f in kept if f.path not in new_paths] + result.files
+        )
+        kept = []
+
         problem = find_test_problem(result)
         if not problem:
             if example := find_missing_example(requirement, result):
@@ -272,7 +282,19 @@ def write_tests(
                     "does not mention errors. Remove that test."
                 )
         if not problem and check_types:
-            problem = find_real_type_error(check_types(result), result, plan)
+            errors = check_types(result)
+            problem = find_real_type_error(errors, result, plan)
+            # Old objects may lack an optional field.
+            if not problem and find_forgotten and "optional" not in requirement:
+                plan_text = f"{requirement} {plan.model_dump_json()}"
+                if forgotten := find_forgotten(result, errors, plan_text):
+                    kept = result.files
+                    problem = (
+                        "These test files write objects without a new field: "
+                        + "; ".join(f"{p} lacks {n}" for p, n in forgotten.items())
+                        + ". Return only these files, whole, with the field added "
+                        "to every object. The other files are kept as they are."
+                    )
         if not problem:
             return result
 

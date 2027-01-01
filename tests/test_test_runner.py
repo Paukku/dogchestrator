@@ -142,3 +142,39 @@ def test_type_check_of_tests_leaves_no_files(monkeypatch, typed_project):
 
     assert test_runner.find_type_errors(TESTS, typed_project) == [line]
     assert not (typed_project / "src" / "dog.test.ts").exists()
+
+
+def test_forgotten_tests_are_found(monkeypatch, typed_project):
+    dog = typed_project / "src" / "dog.ts"
+    dog.parent.mkdir()
+    dog.write_text("export interface Dog { name: string; }")
+    unknown = (
+        "src/dog.test.ts(1,1): error TS2353: Object literal may only specify "
+        "known properties, and 'color' does not exist in type 'Dog'."
+    )
+    output = (
+        "src/createDog.ts(1,1): error TS2741: Property 'color' is missing in type\n"
+        "src/play.test.ts(1,1): error TS2345: Argument is not assignable.\n"
+        "  Property 'color' is missing in type '{ name: string; }'\n"
+        "src/rest.test.ts(1,1): error TS2739: Type '{}' is missing the following "
+        "properties from type 'Dog': name, color\n"
+    )
+
+    def run(command, **kwargs):
+        assert "color: any;" in dog.read_text()
+        return subprocess.CompletedProcess(command, 2, output)
+
+    monkeypatch.setattr(test_runner.subprocess, "run", run)
+
+    def find(plan_text):
+        return test_runner.find_forgotten_tests(
+            TESTS, [unknown], plan_text, typed_project
+        )
+
+    assert find("Add color") == {
+        "src/play.test.ts": "color",
+        "src/rest.test.ts": "color",
+    }
+    assert dog.read_text() == "export interface Dog { name: string; }"
+    # A field that is not in the plan is a mistake of the Tester.
+    assert find("Add age") == {}
