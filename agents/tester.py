@@ -1,11 +1,15 @@
 import posixpath
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import PurePosixPath
 
 import config
 from llm.client import ModelClient, ModelError, OllamaClient
-from project_context import load_project_context, read_sources
+from project_context import (
+    MAX_TEST_LENGTH,
+    load_project_context,
+    read_sources,
+)
 from schemas.task_result import ArchitectResult, SourceFile, TesterResult
 from test_runner import find_forgotten_tests, find_type_errors
 
@@ -237,11 +241,17 @@ def write_tests(
 
     if client is None:
         client = OllamaClient(config.TESTER_MODEL, num_ctx=config.NUM_CTX)
+    plan_text = f"{requirement} {plan.model_dump_json()}"
+    unseen: set[str] = set()
     if project_context is None:
-        project_context = load_project_context(config.TARGET_PROJECT_DIR)
+        project_context, shown = load_project_context(
+            config.TARGET_PROJECT_DIR, plan_text
+        )
         sources = read_sources(config.TARGET_PROJECT_DIR)
+        unseen = sources.keys() - shown
         check_types = find_type_errors
         find_forgotten = find_forgotten_tests
+    sources = sources or {}
 
     user_prompt = (
         f"# Project description\n{project_context}\n\n"
@@ -251,32 +261,35 @@ def write_tests(
     )
 
     prompt = user_prompt
-    # Good files that are kept while the Tester updates the ones it forgot.
+    # Files that stay as they are if the Tester does not return them again.
     kept: list[SourceFile] = []
-    for _ in range(MAX_TRIES):
+    forgotten_before = len(sources) + 1
+    tries = 0
+    while tries < MAX_TRIES:
+        tries += 1
         result = client.generate(SYSTEM_PROMPT, prompt, TesterResult)
 
         # Code that the Tester wrote is dropped. Writing it is the Coder's job.
-        test_files = [f for f in result.files if f.path.endswith(".test.ts")]
+        # So are old tests that it has not seen: it could only guess them.
+        test_files = [
+            fix_quotes(fix_imports(file, sources))
+            for file in result.files
+            if file.path.endswith(".test.ts")
+            and posixpath.normpath(file.path) not in unseen
+        ]
+        new_paths = {file.path for file in test_files}
+        test_files = [f for f in kept if f.path not in new_paths] + test_files
         if test_files:
-            result = TesterResult(
-                files=[
-                    fix_quotes(fix_imports(f, sources or {}))
-                    for f in test_files
-                ]
-            )
+            result = TesterResult(files=test_files)
+            problem = find_test_problem(result)
+        else:
+            problem = "No usable test files. Return new files that end with .test.ts."
 
-        new_paths = {file.path for file in result.files}
-        result = TesterResult(
-            files=[f for f in kept if f.path not in new_paths] + result.files
-        )
-        kept = []
-
-        problem = find_test_problem(result)
+        errors: list[str] = []
         if not problem:
             if example := find_missing_example(requirement, result):
                 problem = f'No test for the example "{example}". Add one.'
-            elif path := find_unasked_error(requirement, result, sources or {}):
+            elif path := find_unasked_error(requirement, result, sources):
                 problem = (
                     f"{path} expects an error with toThrow, but the requirement "
                     "does not mention errors. Remove that test."
@@ -284,24 +297,56 @@ def write_tests(
         if not problem and check_types:
             errors = check_types(result)
             problem = find_real_type_error(errors, result, plan)
-            # Old objects may lack an optional field.
-            if not problem and find_forgotten and "optional" not in requirement:
-                plan_text = f"{requirement} {plan.model_dump_json()}"
-                if forgotten := find_forgotten(result, errors, plan_text):
-                    kept = result.files
-                    problem = (
-                        "These test files write objects without a new field: "
-                        + "; ".join(f"{p} lacks {n}" for p, n in forgotten.items())
-                        + ". Return only these files, whole, with the field added "
-                        "to every object. The other files are kept as they are."
+
+        # Old objects may lack an optional field.
+        if not problem and find_forgotten and "optional" not in requirement:
+            if forgotten := find_forgotten(result, errors, plan_text):
+                # Updating old files is progress, not a failed try.
+                if len(forgotten) < forgotten_before:
+                    tries -= 1
+                forgotten_before = len(forgotten)
+
+                current = sources | {file.path: file.content for file in result.files}
+                batch = _take_batch(forgotten, current)
+                unseen -= set(batch)
+                kept = result.files
+                problem = "Some test files write objects without a new field."
+                prompt = (
+                    f"{user_prompt}\n\n"
+                    "# Your task now\nThe new tests are ready. These old test files "
+                    "write objects without a new field. Return only these files, "
+                    "whole, with the field added to every object and nothing else "
+                    "changed.\n\n"
+                    + "\n\n".join(
+                        f"## {path} lacks {forgotten[path]}\n{content}"
+                        for path, content in batch.items()
                     )
+                )
+                continue
         if not problem:
             return result
 
+        # Only the files with the problem need to be written again.
+        broken = [file for file in result.files if file.path in problem]
+        kept = [file for file in result.files if file not in broken]
+        previous = TesterResult(files=broken or result.files)
         prompt = (
             f"{user_prompt}\n\n"
-            f"# Your previous tests\n{result.model_dump_json(indent=2)}\n\n"
-            f"# Problem in them\n{problem}"
+            f"# Your previous tests\n{previous.model_dump_json(indent=2)}\n\n"
+            f"# Problem in them\n{problem}\n"
+            "Return the files that you change. Other files stay as they are."
         )
 
     raise ModelError(f"No usable tests in {MAX_TRIES} tries. {problem}")
+
+
+def _take_batch(paths: Iterable[str], contents: dict[str, str]) -> dict[str, str]:
+    """Return the first files that fit in one answer, at least one."""
+    batch: dict[str, str] = {}
+    for path in paths:
+        content = contents.get(path, "")
+        length = sum(map(len, batch.values())) + len(content)
+        if batch and length > MAX_TEST_LENGTH:
+            break
+        batch[path] = content
+    return batch

@@ -50,7 +50,9 @@ def analyze_requirement(
     if client is None:
         client = OllamaClient(config.ARCHITECT_MODEL, num_ctx=config.NUM_CTX)
     if project_context is None:
-        project_context = load_project_context(config.TARGET_PROJECT_DIR)
+        project_context, _ = load_project_context(
+            config.TARGET_PROJECT_DIR, requirement
+        )
 
     user_prompt = (
         f"# Project description\n{project_context}\n\n"

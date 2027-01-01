@@ -194,6 +194,28 @@ def test_tester_updates_forgotten_files_and_keeps_the_others():
     assert result.files == RESULT.files + forgotten.files
 
 
+def test_old_tests_are_updated_in_small_batches(monkeypatch):
+    monkeypatch.setattr("agents.tester.MAX_TEST_LENGTH", 100)
+    names = ["a", "b", "c", "d"]
+    content = 'import { x } from "./NAME";\nexpect(x(1)).toBe(2);'
+    old = {f"src/{n}.test.ts": content.replace("NAME", n) for n in names}
+    client = FakeClient(RESULT, *(make_result(c, p) for p, c in old.items()))
+
+    def find_forgotten(tests, errors, plan_text):
+        done = {file.path for file in tests.files}
+        return {path: "color" for path in old if path not in done}
+
+    result = write_tests(
+        "Add color", PLAN, client, "", old, lambda tests: [], find_forgotten
+    )
+
+    # More rounds than tries, because every round makes progress.
+    assert len(client.calls) == 5
+    assert "src/a.test.ts lacks color" in client.calls[1][1]
+    assert "src/d.test.ts" not in client.calls[1][1]
+    assert {file.path for file in result.files} == {RESULT.files[0].path, *old}
+
+
 def test_apostrophe_in_a_test_name_is_escaped():
     file = SourceFile(
         path="dog.test.ts",

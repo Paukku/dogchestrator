@@ -82,16 +82,6 @@ def test_replaced_file_is_restored_when_tests_fail(monkeypatch, project):
     assert list((project / "runs").iterdir()) == []
 
 
-def test_file_that_agents_have_not_seen_is_not_replaced(monkeypatch, project):
-    existing = write_existing(project)
-    monkeypatch.setattr("project_context.MAX_SOURCE_LENGTH", 3)
-
-    error = test_runner.run_tests(CODE, TESTS, project)
-
-    assert "was not shown" in error
-    assert existing.read_text() == "original"
-
-
 @pytest.mark.parametrize(
     "path", ["../evil.ts", "src/../../evil.ts", "C:/evil.ts", "package.json"]
 )

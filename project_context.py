@@ -1,6 +1,8 @@
 """Collects the facts about the target project that every agent needs."""
 
 import os
+import posixpath
+import re
 from pathlib import Path
 
 IGNORED_DIRS = {".git", ".venv", "node_modules", "dist", "__pycache__"}
@@ -9,6 +11,10 @@ MAX_FILES = 200
 # About 12000 tokens. With the default NUM_CTX, a plan, earlier tests or code
 # and a long answer still fit.
 MAX_SOURCE_LENGTH = 36000
+
+# An agent may have to return every test file that it sees, and the answer has
+# room for about 24000 characters.
+MAX_TEST_LENGTH = 12000
 
 
 def list_files(project_dir: Path) -> list[str]:
@@ -25,36 +31,90 @@ def list_files(project_dir: Path) -> list[str]:
 
 
 def read_sources(project_dir: Path) -> dict[str, str]:
-    """Return the source files that agents see in full, by relative path.
-
-    Files that do not fit are left out. Agents may not replace those.
-    """
-    sources = {}
-    length = 0
-    for name in list_files(project_dir):
-        if not (name.startswith("src/") and name.endswith(".ts")):
-            continue
-        content = (project_dir / name).read_text(encoding="utf-8")
-        if length + len(content) <= MAX_SOURCE_LENGTH:
-            sources[name] = content
-            length += len(content)
-    return sources
-
-
-def find_hidden_files(project_dir: Path) -> list[str]:
-    """Return the source files that did not fit, so agents cannot see them."""
-    sources = read_sources(project_dir)
-    return [
-        name
+    """Return the TypeScript files in src/ by relative path."""
+    return {
+        name: (project_dir / name).read_text(encoding="utf-8")
         for name in list_files(project_dir)
-        if name.startswith("src/")
-        and name.endswith(".ts")
-        and name not in sources
-    ]
+        if name.startswith("src/") and name.endswith(".ts")
+    }
 
 
-def load_project_context(project_dir: Path) -> str:
-    """Return PROJECT.md, the file list and the sources for a prompt."""
+def choose_sources(
+    sources: dict[str, str], task: str, error: str = "", max_length: int | None = None
+) -> dict[str, str]:
+    """Return the files that an agent sees in full, the most useful first.
+
+    task is everything known about the task: the requirement and the plan.
+    Files named in the error of the previous attempt come before all others.
+    """
+    if max_length is None:
+        max_length = MAX_SOURCE_LENGTH
+    named = {path for path in sources if _is_named(path, sources[path], task)}
+    # What the named files use, and what may break when they change.
+    used = set(named)
+    while more := {i for path in used for i in _imports(path, sources)} - used:
+        used |= more
+    users = {path for path in sources if named & _imports(path, sources)}
+
+    def rank(path: str) -> int:
+        code = _tested_file(path)
+        if path in error:
+            return 0
+        if path in named or code in named:
+            return 1
+        if path in used or "export interface" in sources[path]:
+            return 2
+        return 3 if path in users or code in users else 4
+
+    chosen = {}
+    length = {True: 0, False: 0}
+    for path in sorted(sources, key=lambda path: (rank(path), path)):
+        is_test = path.endswith(".test.ts")
+        size = len(sources[path])
+        fits = sum(length.values()) + size <= max_length
+        if fits and (not is_test or length[True] + size <= MAX_TEST_LENGTH):
+            chosen[path] = sources[path]
+            length[is_test] += size
+    return chosen
+
+
+def _is_named(path: str, content: str, text: str) -> bool:
+    exports = re.findall(
+        r"^export (?:function|const|class|interface|type) (\w+)", content, re.M
+    )
+    return path in text or any(
+        re.search(rf"\b{name}\b", text) for name in exports
+    )
+
+
+def _tested_file(path: str) -> str:
+    return path.replace(".test.ts", ".ts")
+
+
+def _imports(path: str, sources: dict[str, str]) -> set[str]:
+    folder = posixpath.dirname(path)
+    modules = re.findall(r"from\s+['\"](\.[^'\"]*)['\"]", sources[path])
+    paths = {posixpath.normpath(posixpath.join(folder, m)) + ".ts" for m in modules}
+    return paths & sources.keys()
+
+
+def _list_exports(content: str) -> str:
+    """Return the first lines of exported things, such as the parameters."""
+    return "\n".join(re.findall(r"^export [^{=\n]*[^{=\s]", content, re.M))
+
+
+def load_project_context(
+    project_dir: Path,
+    task: str = "",
+    error: str = "",
+    skip: frozenset[str] = frozenset(),
+    max_length: int | None = None,
+) -> tuple[str, set[str]]:
+    """Return the facts about the project for a prompt.
+
+    Also returns the paths of the files that are shown in full: agents may not
+    replace others. skip names files that the agent gets in another way.
+    """
     project_file = project_dir / "PROJECT.md"
     if not project_file.is_file():
         raise FileNotFoundError(f"PROJECT.md not found in {project_dir}")
@@ -67,11 +127,30 @@ def load_project_context(project_dir: Path) -> str:
     description = project_file.read_text(encoding="utf-8").strip()
     context = f"{description}\n\n## Existing files\n{listing}"
 
-    sources = read_sources(project_dir)
-    if sources:
-        contents = "\n\n".join(
-            f"### {name}\n```ts\n{content.strip()}\n```"
-            for name, content in sources.items()
+    sources = {
+        path: content
+        for path, content in read_sources(project_dir).items()
+        if path not in skip
+    }
+    shown = choose_sources(sources, task, error, max_length)
+    if shown:
+        context += f"\n\n## Contents of existing files\n{_format(shown)}"
+
+    others = {
+        path: _list_exports(content)
+        for path, content in sources.items()
+        if path not in shown and not path.endswith(".test.ts")
+    }
+    if others:
+        context += (
+            "\n\n## Other existing code\nOnly what these files export is shown. "
+            f"Use it, but do not return these files.\n{_format(others)}"
         )
-        context += f"\n\n## Contents of existing files\n{contents}"
-    return context
+    return context, set(shown)
+
+
+def _format(files: dict[str, str]) -> str:
+    return "\n\n".join(
+        f"### {name}\n```ts\n{content.strip()}\n```"
+        for name, content in files.items()
+    )
