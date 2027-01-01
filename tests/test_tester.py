@@ -336,6 +336,14 @@ def test_old_test_may_test_many_files_together():
     assert write_tests("Name it", PLAN, client, "", {path: GOOD_TEST}) == story
 
 
+def test_one_test_shows_a_page_only_once():
+    once = "it('a', () => {\n  render(<Dog />);\n  rerender(<Dog />);\n});\n"
+    twice = "it('b', () => {\n  render(<Dog />);\n  render(<Dog />);\n});\n"
+
+    assert find_test_problem(make_result(GOOD_TEST + once + once)) == ""
+    assert "render twice" in find_test_problem(make_result(GOOD_TEST + twice))
+
+
 def test_page_checks_need_jest_dom():
     content = GOOD_TEST + "expect(button).toBeDisabled();"
     page_test = make_result(content)

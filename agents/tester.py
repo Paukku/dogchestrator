@@ -263,6 +263,14 @@ def find_test_problem(
         ):
             return f'{file.path} must import the tested code from "{module}".'
 
+        # The pages of both calls stay on the screen, so everything is found twice.
+        for test in re.split(r"^\s*(?:it|test)\(", file.content, flags=re.M)[1:]:
+            if len(re.findall(r"(?<![\w.])render\(", test)) > 1:
+                return (
+                    f"{file.path} calls render twice in one test. Split the test: "
+                    "call render once in each."
+                )
+
         # queryBy returns null if nothing is found, and null is defined.
         if re.search(r"queryBy\w+\(.*\)\)\.toBeDefined", file.content):
             return (
