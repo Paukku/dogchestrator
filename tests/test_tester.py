@@ -216,6 +216,29 @@ def test_old_tests_are_updated_in_small_batches(monkeypatch):
     assert {file.path for file in result.files} == {RESULT.files[0].path, *old}
 
 
+def test_rejected_tests_are_corrected():
+    old = SourceFile(path="src/old.test.ts", content='import { o } from "./old"; expect(1)')
+    extra = SourceFile(path="src/extra.test.ts", content="expect(2)")
+    previous = TesterResult(files=[old, extra, *RESULT.files])
+    client = FakeClient()
+
+    result = write_tests(
+        "A dog barks",
+        PLAN,
+        client,
+        "context",
+        {"src/old.test.ts": "", "src/old.ts": ""},
+        reasons=["Remove extra.test.ts"],
+        previous=previous,
+    )
+
+    prompt = client.calls[0][1]
+    assert "- Remove extra.test.ts" in prompt
+    assert "expect(2)" in prompt
+    # The old file stays although the Tester did not return it again.
+    assert [f.path for f in result.files] == [old.path, RESULT.files[0].path]
+
+
 def test_apostrophe_in_a_test_name_is_escaped():
     file = SourceFile(
         path="dog.test.ts",

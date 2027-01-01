@@ -1,6 +1,6 @@
 import posixpath
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import PurePosixPath
 
 import config
@@ -14,6 +14,9 @@ from schemas.task_result import ArchitectResult, SourceFile, TesterResult
 from test_runner import find_forgotten_tests, find_type_errors
 
 MAX_TRIES = 3
+
+# Rejected tests that are shown to the Tester again, in characters.
+MAX_PREVIOUS_LENGTH = 24000
 
 # Local models invent checks that Vitest does not have.
 ALLOWED_CHECKS = [
@@ -236,12 +239,19 @@ def write_tests(
     sources: dict[str, str] | None = None,
     check_types: Callable[[TesterResult], list[str]] | None = None,
     find_forgotten: Callable[..., dict[str, str]] | None = None,
+    reasons: Sequence[str] = (),
+    previous: TesterResult | None = None,
 ) -> TesterResult:
-    """Write tests for an approved plan, before its code is written."""
+    """Write tests for an approved plan, before its code is written.
+
+    reasons tell why a person rejected the previous tests and earlier ones.
+    """
 
     if client is None:
         client = OllamaClient(config.TESTER_MODEL, num_ctx=config.NUM_CTX)
-    plan_text = f"{requirement} {plan.model_dump_json()}"
+    # A person may also ask for something that the requirement does not mention.
+    wishes = " ".join([requirement, *reasons])
+    plan_text = f"{wishes} {plan.model_dump_json()}"
     unseen: set[str] = set()
     if project_context is None:
         project_context, shown = load_project_context(
@@ -260,9 +270,29 @@ def write_tests(
         f"# Allowed checks\n{', '.join(ALLOWED_CHECKS)}"
     )
 
-    prompt = user_prompt
     # Files that stay as they are if the Tester does not return them again.
     kept: list[SourceFile] = []
+    prompt = user_prompt
+    if previous and reasons:
+        user_prompt += "\n\n# Why a person rejected earlier tests\n" + "\n".join(
+            f"- {reason}" for reason in reasons
+        )
+        # New files come first and must be returned again, so that the Tester can
+        # also leave one out. There may be too many old files to show them all.
+        files = sorted(previous.files, key=lambda file: file.path in sources)
+        kept = [file for file in files if file.path in sources]
+        shown_files = _take_batch(
+            [file.path for file in files],
+            {file.path: file.content for file in files},
+            MAX_PREVIOUS_LENGTH,
+        )
+        unseen -= set(shown_files)
+        prompt = (
+            f"{user_prompt}\n\n# Your previous tests\n"
+            + "\n\n".join(f"## {p}\n{c}" for p, c in shown_files.items())
+            + "\n\nCorrect these tests so that no reason is left. Return every new "
+            "test file whole, and those existing files that you change."
+        )
     forgotten_before = len(sources) + 1
     tries = 0
     while tries < MAX_TRIES:
@@ -289,7 +319,7 @@ def write_tests(
         if not problem:
             if example := find_missing_example(requirement, result):
                 problem = f'No test for the example "{example}". Add one.'
-            elif path := find_unasked_error(requirement, result, sources):
+            elif path := find_unasked_error(wishes, result, sources):
                 problem = (
                     f"{path} expects an error with toThrow, but the requirement "
                     "does not mention errors. Remove that test."
@@ -307,7 +337,7 @@ def write_tests(
                 forgotten_before = len(forgotten)
 
                 current = sources | {file.path: file.content for file in result.files}
-                batch = _take_batch(forgotten, current)
+                batch = _take_batch(forgotten, current, MAX_TEST_LENGTH)
                 unseen -= set(batch)
                 kept = result.files
                 problem = "Some test files write objects without a new field."
@@ -340,13 +370,17 @@ def write_tests(
     raise ModelError(f"No usable tests in {MAX_TRIES} tries. {problem}")
 
 
-def _take_batch(paths: Iterable[str], contents: dict[str, str]) -> dict[str, str]:
+def _take_batch(
+    paths: Iterable[str],
+    contents: dict[str, str],
+    max_length: int,
+) -> dict[str, str]:
     """Return the first files that fit in one answer, at least one."""
     batch: dict[str, str] = {}
     for path in paths:
         content = contents.get(path, "")
         length = sum(map(len, batch.values())) + len(content)
-        if batch and length > MAX_TEST_LENGTH:
+        if batch and length > max_length:
             break
         batch[path] = content
     return batch

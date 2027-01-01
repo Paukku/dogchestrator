@@ -26,9 +26,21 @@ def ask_yes(question):
     return input(f"\n{question} (y/n)\n> ").strip().lower() == "y"
 
 
-def plan(requirement):
+def ask_rejection(question):
+    """Return None if the person approves, else the reason, which may be empty."""
+    if ask_yes(question):
+        return None
+    return input(
+        "\nWhat should change? The agent tries again with your answer.\n"
+        "Leave it empty to stop.\n> "
+    ).strip()
+
+
+def plan(requirement, reasons, previous):
     print("\nArchitect is analyzing the requirement...")
-    return analyze_requirement(requirement)
+    return analyze_requirement(
+        requirement, reasons=reasons, previous=previous
+    )
 
 
 def approve_plan(result):
@@ -40,12 +52,14 @@ def approve_plan(result):
     print_list("ACCEPTANCE CRITERIA", result.acceptance_criteria)
     print_list("RISKS", result.risks)
     print_list("QUESTIONS", result.questions)
-    return ask_yes("Approve the plan?")
+    return ask_rejection("Approve the plan?")
 
 
-def make_tests(requirement, plan_result):
+def make_tests(requirement, plan_result, reasons, previous):
     print("\nTester is writing tests...")
-    return write_tests(requirement, plan_result)
+    return write_tests(
+        requirement, plan_result, reasons=reasons, previous=previous
+    )
 
 
 def approve_tests(tests):
@@ -53,7 +67,7 @@ def approve_tests(tests):
     problem = find_path_problem(tests.files, config.TARGET_PROJECT_DIR)
     if problem:
         print(f"\nThese tests cannot be used: {problem}")
-        return False
+        return ""
 
     print_files(tests.files)
 
@@ -61,7 +75,7 @@ def approve_tests(tests):
         removed = find_removed_tests(file, config.TARGET_PROJECT_DIR)
         if removed:
             print_list(f"WARNING: tests removed from {file.path}", removed)
-    return ask_yes("Approve the tests?")
+    return ask_rejection("Approve the tests?")
 
 
 def make_code(requirement, plan_result, tests, error, previous_code):
