@@ -171,7 +171,7 @@ def find_real_type_error(
         # Syntax errors, and objects that lack a field of an existing type.
         if code < 2000:
             found.append(error)
-        if code in (2739, 2741):
+        if code in (2739, 2740, 2741):
             found.append(
                 f"{error} If the project description names a function that makes "
                 "such an object for tests, use it and do not write the object."

@@ -295,9 +295,11 @@ def test_untyped_elements_and_unused_names_are_found():
     assert find_unused(["src/other.ts" + unused], tests) == ""
 
 
-def test_missing_field_reminds_of_the_function_that_makes_objects():
+# The code depends on how many fields are missing.
+@pytest.mark.parametrize("code", [2739, 2740, 2741])
+def test_missing_field_reminds_of_the_function_that_makes_objects(code):
     path = "src/domain/createDog.test.ts"
-    error = f"{path}(3,7): error TS2741: Property 'sex' is missing in type"
+    error = f"{path}(3,7): error TS{code}: Property 'sex' is missing in type"
 
     assert "use it" in find_real_type_error([error], RESULT, PLAN)
 
