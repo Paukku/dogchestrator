@@ -7,6 +7,8 @@ from pathlib import Path
 
 IGNORED_DIRS = {".git", ".venv", "node_modules", "dist", "__pycache__"}
 MAX_FILES = 200
+CODE_ENDINGS = (".ts", ".tsx")
+TEST_ENDINGS = (".test.ts", ".test.tsx")
 
 # About 12000 tokens. With the default NUM_CTX, a plan, earlier tests or code
 # and a long answer still fit.
@@ -35,7 +37,7 @@ def read_sources(project_dir: Path) -> dict[str, str]:
     return {
         name: (project_dir / name).read_text(encoding="utf-8")
         for name in list_files(project_dir)
-        if name.startswith("src/") and name.endswith(".ts")
+        if name.startswith("src/") and name.endswith(CODE_ENDINGS)
     }
 
 
@@ -69,7 +71,7 @@ def choose_sources(
     chosen = {}
     length = {True: 0, False: 0}
     for path in sorted(sources, key=lambda path: (rank(path), path)):
-        is_test = path.endswith(".test.ts")
+        is_test = path.endswith(TEST_ENDINGS)
         size = len(sources[path])
         fits = sum(length.values()) + size <= max_length
         if fits and (not is_test or length[True] + size <= MAX_TEST_LENGTH):
@@ -88,19 +90,25 @@ def _is_named(path: str, content: str, text: str) -> bool:
 
 
 def _tested_file(path: str) -> str:
-    return path.replace(".test.ts", ".ts")
+    return path.replace(".test.", ".")
 
 
 def _imports(path: str, sources: dict[str, str]) -> set[str]:
     folder = posixpath.dirname(path)
     modules = re.findall(r"from\s+['\"](\.[^'\"]*)['\"]", sources[path])
-    paths = {posixpath.normpath(posixpath.join(folder, m)) + ".ts" for m in modules}
+    paths = {
+        posixpath.normpath(posixpath.join(folder, module)) + ending
+        for module in modules
+        for ending in CODE_ENDINGS
+    }
     return paths & sources.keys()
 
 
 def _list_exports(content: str) -> str:
-    """Return the first lines of exported things, such as the parameters."""
-    return "\n".join(re.findall(r"^export [^{=\n]*[^{=\s]", content, re.M))
+    """Return the first lines of exported things and the props of components."""
+    props = re.findall(r"^interface \w+Props \{.*?^\}", content, re.M | re.S)
+    exports = re.findall(r"^export .*?(?= \{$| =>|$)", content, re.M)
+    return "\n".join(props + exports)
 
 
 def load_project_context(
@@ -139,7 +147,7 @@ def load_project_context(
     others = {
         path: _list_exports(content)
         for path, content in sources.items()
-        if path not in shown and not path.endswith(".test.ts")
+        if path not in shown and not path.endswith(TEST_ENDINGS)
     }
     if others:
         context += (

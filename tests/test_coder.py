@@ -1,6 +1,6 @@
 import pytest
 
-from agents.coder import write_code
+from agents.coder import fix_tags, write_code
 from llm.client import ModelError
 from schemas.task_result import (
     ArchitectResult,
@@ -120,3 +120,13 @@ def test_coder_gets_only_the_tests_that_fit(monkeypatch):
     assert "expect(dog.name)" in user_prompt
     assert "expect(old.name)" not in user_prompt
     assert "src/old.test.ts" in user_prompt
+
+
+def test_unfinished_closing_tag_is_fixed():
+    def fix(content):
+        return fix_tags(SourceFile(path="src/App.tsx", content=content)).content
+
+    assert fix("<h1>Hi</h1\n  <p>") == "<h1>Hi</h1>\n  <p>"
+    # These are correct already.
+    assert fix("<h1>Hi</h1\n>") == "<h1>Hi</h1\n>"
+    assert fix("<h1>Hi</h1>\n") == "<h1>Hi</h1>\n"

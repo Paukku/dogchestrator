@@ -121,3 +121,55 @@ def test_rejected_plan_and_tests_are_made_again_with_the_reasons():
         ("suunnitelma 3", [], None),
         ("suunnitelma 3", ["puuttuu raja"], "testit 4"),
     ]
+
+
+def run_with_wrong_tests(results, test_answers=(None, None)):
+    """Every test run that fails names a test file. Return the calls too."""
+    results, test_answers = iter(results), iter(test_answers)
+    calls = []
+
+    def write_tests(requirement, plan, reasons, previous):
+        calls.append(("tests", reasons, previous))
+        return f"testit {len(calls)}"
+
+    def write_code(requirement, plan, tests, error, previous_code):
+        calls.append(("code", tests, previous_code))
+        return "koodi"
+
+    result = run_pipeline(
+        "Luo koira",
+        plan=lambda requirement, reasons, previous: "suunnitelma",
+        approve=lambda plan: None,
+        write_tests=write_tests,
+        approve_tests=lambda tests: next(test_answers),
+        write_code=write_code,
+        run_tests=lambda code, tests: next(results),
+    )
+    return result, calls
+
+
+def test_tester_corrects_wrong_tests_after_three_failures():
+    result, calls = run_with_wrong_tests(["src/dog.test.ts: virhe"] * 3 + [""])
+
+    assert result.status == "passed"
+    assert result.attempts == 3
+    # The code was right, so it is not written again.
+    assert [call[0] for call in calls] == ["tests", "code", "code", "code", "tests"]
+    _, [reason], previous = calls[-1]
+    assert "src/dog.test.ts: virhe" in reason
+    assert previous == "testit 1"
+
+
+def test_tests_are_corrected_only_once():
+    result, calls = run_with_wrong_tests(["src/dog.test.ts: virhe"] * 7)
+
+    assert result.status == "failed"
+    assert result.attempts == 6
+    assert [call[0] for call in calls].count("tests") == 2
+
+
+def test_person_can_reject_the_corrected_tests():
+    result, _ = run_with_wrong_tests(["src/dog.test.ts: virhe"] * 3, (None, ""))
+
+    assert result.status == "failed"
+    assert "src/dog.test.ts" in result.last_error

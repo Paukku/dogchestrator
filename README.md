@@ -9,7 +9,7 @@ dog breeding game built with React and TypeScript.
 ## Status
 
 Early development. `main.py` runs the whole workflow with local models. The
-first version covers game logic only, not React components.
+agents write game logic and React components, but not styles.
 
 Agents see the TypeScript files in `src/` that matter most for the task and can
 change them. Of other files they see only what those export. Old versions of
@@ -31,6 +31,10 @@ Files are kept in the target project only if the tests pass.
 If you reject a plan or tests, you can tell why. The agent then corrects its
 answer, as many times as you like. An empty reason stops the run.
 
+If the code fails three times in the tests, a test may be wrong. The Tester then
+checks its tests once, a person approves them again, and the Coder gets three
+more attempts.
+
 ## Getting started (Windows)
 
 Requires Python 3.12, Node.js and [Ollama](https://ollama.com).
@@ -50,6 +54,8 @@ needs:
 - a `PROJECT.md` that describes it, see [examples/PROJECT.md](examples/PROJECT.md)
 - Vitest: run `npm install --save-dev vitest` in its folder
 - TypeScript code in `src/`
+- for React components, React Testing Library and jsdom; name jest-dom in
+  `PROJECT.md` if the tests may use its checks (optional)
 - for type checks, TypeScript and a `tsconfig.json` (optional)
 
 To work through a list of tasks instead of typing one, write them in

@@ -1,4 +1,5 @@
 import posixpath
+import re
 
 import config
 from llm.client import ModelClient, ModelError, OllamaClient
@@ -30,6 +31,9 @@ You must:
 - If a file already exists, return it whole and keep everything that the
   plan does not change.
 - If an error from the previous attempt is given, fix its cause.
+- If you change the props or parameters of something, also update the files
+  that use it.
+- Files with JSX end with .tsx, all others with .ts.
 - Follow the technologies, folder structure and rules in the
   project description.
 
@@ -67,6 +71,14 @@ def _format_tests(files: list[SourceFile]) -> str:
 
 def _format_files(files: list[SourceFile]) -> str:
     return "\n\n".join(f"## {file.path}\n{file.content}" for file in files)
+
+
+def fix_tags(file: SourceFile) -> SourceFile:
+    """Add the > that a local model often leaves out of a tag like </h1."""
+    if not file.path.endswith(".tsx"):
+        return file
+    content = re.sub(r"(</\w+)[ \t]*\n(?!\s*>)", r"\1>\n", file.content)
+    return SourceFile(path=file.path, content=content)
 
 
 def write_code(
@@ -115,7 +127,7 @@ def write_code(
 
     # The Coder must not make tests pass by replacing them, so its versions
     # of test files are dropped. The approved tests are used instead.
-    files = [file for file in result.files if ".test." not in file.path]
+    files = [fix_tags(f) for f in result.files if ".test." not in f.path]
     if not files:
         raise ModelError("The Coder returned only tests, no code.")
 

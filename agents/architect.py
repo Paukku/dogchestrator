@@ -20,6 +20,8 @@ You must:
 - Create a step-by-step implementation plan.
 - Change existing files when the requirement extends what they do.
   Name the files to change in the plan.
+- Put a new React component in its own file. Show it in another component only
+  if the requirement asks for that. Describe what the player sees and does, with the exact texts of buttons.
 - Define acceptance criteria.
 - Identify technical risks.
 - List questions if important information is missing.

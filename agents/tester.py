@@ -7,6 +7,7 @@ import config
 from llm.client import ModelClient, ModelError, OllamaClient
 from project_context import (
     MAX_TEST_LENGTH,
+    TEST_ENDINGS,
     load_project_context,
     read_sources,
 )
@@ -14,6 +15,7 @@ from schemas.task_result import ArchitectResult, SourceFile, TesterResult
 from test_runner import find_forgotten_tests, find_type_errors
 
 MAX_TRIES = 3
+MAX_ERRORS = 5
 
 # Rejected tests that are shown to the Tester again, in characters.
 MAX_PREVIOUS_LENGTH = 24000
@@ -28,6 +30,21 @@ ALLOWED_CHECKS = [
     "toBeGreaterThan",
     "toBeLessThan",
     "toThrow",
+    "toBeNull",
+    "toHaveBeenCalled",
+    "toHaveBeenCalledTimes",
+    "toHaveBeenCalledWith",
+]
+
+# Checks of pages, for projects that use the jest-dom library.
+PAGE_CHECKS = [
+    "toBeInTheDocument",
+    "toBeDisabled",
+    "toBeEnabled",
+    "toHaveTextContent",
+    "toHaveValue",
+    "toHaveDisplayValue",
+    "toHaveAttribute",
 ]
 
 SYSTEM_PROMPT = """
@@ -50,12 +67,30 @@ You must:
   import { describe, expect, it } from "vitest";
 - Import the code under test from the file where the plan puts it.
   Relative imports start from the folder of the test file.
-- Test logic directly, without a user interface. If a criterion is about
-  the user interface, test the function that the interface would call.
+- Test rules by calling the functions, without a user interface.
+- Test a React component only if the plan adds or changes one. Then show it
+  with render, find things like a player does, and click with fireEvent:
+  import { fireEvent, render, screen } from "@testing-library/react";
+  Use screen.getByRole("button", { name: "Play" }) or screen.getByText("Luna").
+- screen looks at the whole page. To look inside one element, use
+  within(element), imported from the same library. For example, the options of
+  one of two selects are within(select).getAllByRole("option").
+- getBy... fails if nothing or more than one thing is found. To test that
+  something is not shown, use queryBy... with .not.toBeInTheDocument().
+  Use getAllBy... when several things match.
+- A component shows its props, and a click in a test does not change them.
+  Give it const onChange = vi.fn() and use toHaveBeenCalledWith. To test what is shown
+  after a change, render the component again with the changed props.
+  Only a component with its own state, such as App, changes after a click.
+- To choose from a select, use
+  fireEvent.change(select, { target: { value: "..." } }).
+  Its chosen text is tested with toHaveDisplayValue.
+- Never test class names, colors or the structure of the page.
 - Give every test real input and at least one expect(...) call.
 - Use only the checks listed under "Allowed checks". You may add .not.
 - Name each test file after the file it tests and keep them in the same
   folder: createDog.test.ts tests createDog.ts and imports "./createDog".
+  The test of a component, such as DogCard.tsx, is DogCard.test.tsx.
 - If the test file already exists, return it whole: keep the existing tests
   and add new ones. Change an existing test only if the plan changes the
   behavior it tests.
@@ -67,6 +102,7 @@ You must:
 Important restrictions:
 - Do NOT write the implementation, only tests.
 - Do NOT leave tests empty or as comments for later.
+- Do NOT write your thoughts as comments. Decide first, then write.
 - Do NOT test things that the requirement and the plan do not mention.
 - Do NOT test arguments of the wrong type, such as {} as Dog. TypeScript
   prevents them.
@@ -121,7 +157,8 @@ def find_unasked_error(
 def find_real_type_error(
     errors: list[str], tests: TesterResult, plan: ArchitectResult
 ) -> str:
-    """Return the first type error that writing the code cannot solve."""
+    """Return the type errors that writing the code cannot solve."""
+    found = []
     contents = {file.path: file.content.splitlines() for file in tests.files}
     steps = " ".join(plan.implementation_plan)
 
@@ -133,7 +170,14 @@ def find_real_type_error(
 
         # Syntax errors, and objects that lack a field of an existing type.
         if code < 2000 or code in (2739, 2741):
-            return error
+            found.append(error)
+
+        # Tests find elements without knowing what kind they are.
+        if code == 2339 and re.search(r"on type '(?:HTML\w*)?Element'", error):
+            found.append(
+                f"{error} Tell the type, for example "
+                "(select as HTMLSelectElement).value."
+            )
 
         # A wrong number of arguments is fine only if the plan changes the
         # function that is called.
@@ -141,8 +185,25 @@ def find_real_type_error(
             line = contents[match[1]][int(match[2]) - 1]
             called = re.findall(r"(\w+)\(", line)
             if not any(name in steps for name in called):
-                return f"{error} In: {line.strip()}"
-    return ""
+                found.append(f"{error} In: {line.strip()}")
+    return "\n".join(found[:MAX_ERRORS])
+
+
+def find_unused(errors: list[str], tests: TesterResult) -> str:
+    """Return unused names. Often a test then checks something else than meant."""
+    paths = {file.path for file in tests.files}
+    unused = [
+        error
+        for error in errors
+        if "error TS6133" in error and error.split("(")[0] in paths
+    ]
+    if not unused:
+        return ""
+    return (
+        "\n".join(unused[:MAX_ERRORS])
+        + "\nEither the test should use it, for example to look only inside one "
+        "element, or it should be removed."
+    )
 
 
 def fix_quotes(file: SourceFile) -> SourceFile:
@@ -158,14 +219,23 @@ def fix_quotes(file: SourceFile) -> SourceFile:
     )
 
 
-def find_test_problem(tests: TesterResult) -> str:
+def fix_name(file: SourceFile) -> SourceFile:
+    """A test that shows a component has JSX, which only .tsx files may have."""
+    if file.path.endswith(".test.ts") and "@testing-library/react" in file.content:
+        return SourceFile(path=file.path + "x", content=file.content)
+    return file
+
+
+def find_test_problem(
+    tests: TesterResult, allowed_checks: Sequence[str] = ALLOWED_CHECKS
+) -> str:
     """Return why the tests are not usable, or "" if no problem is found."""
     for file in tests.files:
         name = PurePosixPath(file.path).name
-        if not name.endswith(".test.ts"):
+        if not name.endswith(TEST_ENDINGS):
             return (
                 f"{file.path} is not a test file. "
-                "Return only files that end with .test.ts."
+                "Return only files that end with .test.ts or .test.tsx."
             )
 
         # A test without checks passes with any code, so it proves nothing.
@@ -173,12 +243,22 @@ def find_test_problem(tests: TesterResult) -> str:
             return f"The tests in {file.path} check nothing."
 
         for check in re.findall(r"\)\s*(?:\.not)?\.(to[A-Z]\w*)", file.content):
-            if check not in ALLOWED_CHECKS:
-                return f"{file.path} uses {check}, which is not allowed."
+            if check not in allowed_checks:
+                return (
+                    f"{file.path} uses {check}, which is not allowed. "
+                    f"Use only {', '.join(allowed_checks)}."
+                )
 
-        module = "./" + name.removesuffix(".test.ts")
+        module = "./" + re.sub(r"\.test\.tsx?$", "", name)
         if not re.search(rf"from\s+['\"]{re.escape(module)}['\"]", file.content):
             return f'{file.path} must import the tested code from "{module}".'
+
+        # queryBy returns null if nothing is found, and null is defined.
+        if re.search(r"queryBy\w+\(.*\)\)\.toBeDefined", file.content):
+            return (
+                f"{file.path} uses queryBy... with toBeDefined, which always "
+                "passes. Use getBy... to test that something is shown."
+            )
 
         if "{} as" in file.content:
             return (
@@ -199,7 +279,7 @@ def fix_imports(file: SourceFile, sources: dict[str, str]) -> SourceFile:
     for path, content in sources.items():
         exports = r"^export (?:function|const|class|interface|type) (\w+)"
         for name in re.findall(exports, content, re.M):
-            homes[name] = path.removesuffix(".ts")
+            homes[name] = re.sub(r"\.tsx?$", "", path)
 
     folder = posixpath.dirname(file.path)
 
@@ -262,12 +342,15 @@ def write_tests(
         check_types = find_type_errors
         find_forgotten = find_forgotten_tests
     sources = sources or {}
+    allowed_checks = ALLOWED_CHECKS + (
+        PAGE_CHECKS if "jest-dom" in project_context else []
+    )
 
     user_prompt = (
         f"# Project description\n{project_context}\n\n"
         f"# Original requirement\n{requirement}\n\n"
         f"# Approved plan\n{plan.model_dump_json(indent=2)}\n\n"
-        f"# Allowed checks\n{', '.join(ALLOWED_CHECKS)}"
+        f"# Allowed checks\n{', '.join(allowed_checks)}"
     )
 
     # Files that stay as they are if the Tester does not return them again.
@@ -297,23 +380,31 @@ def write_tests(
     tries = 0
     while tries < MAX_TRIES:
         tries += 1
-        result = client.generate(SYSTEM_PROMPT, prompt, TesterResult)
+        try:
+            result = client.generate(SYSTEM_PROMPT, prompt, TesterResult)
+        except ModelError as error:
+            # Another answer may be fine, for example one that does not run on.
+            problem = str(error)
+            continue
 
         # Code that the Tester wrote is dropped. Writing it is the Coder's job.
         # So are old tests that it has not seen: it could only guess them.
         test_files = [
             fix_quotes(fix_imports(file, sources))
-            for file in result.files
-            if file.path.endswith(".test.ts")
+            for file in map(fix_name, result.files)
+            if file.path.endswith(TEST_ENDINGS)
             and posixpath.normpath(file.path) not in unseen
         ]
         new_paths = {file.path for file in test_files}
         test_files = [f for f in kept if f.path not in new_paths] + test_files
         if test_files:
             result = TesterResult(files=test_files)
-            problem = find_test_problem(result)
+            problem = find_test_problem(result, allowed_checks)
         else:
-            problem = "No usable test files. Return new files that end with .test.ts."
+            problem = (
+                "No usable test files. Return new files that end with "
+                ".test.ts or .test.tsx."
+            )
 
         errors: list[str] = []
         if not problem:
@@ -327,6 +418,9 @@ def write_tests(
         if not problem and check_types:
             errors = check_types(result)
             problem = find_real_type_error(errors, result, plan)
+            # Not worth giving up good tests for, so the last try may have them.
+            if not problem and tries < MAX_TRIES:
+                problem = find_unused(errors, result)
 
         # Old objects may lack an optional field.
         if not problem and find_forgotten and "optional" not in requirement:

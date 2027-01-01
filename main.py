@@ -56,7 +56,8 @@ def approve_plan(result):
 
 
 def make_tests(requirement, plan_result, reasons, previous):
-    print("\nTester is writing tests...")
+    action = "correcting its" if reasons else "writing"
+    print(f"\nTester is {action} tests...")
     return write_tests(
         requirement, plan_result, reasons=reasons, previous=previous
     )

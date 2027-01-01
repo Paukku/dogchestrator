@@ -80,3 +80,24 @@ def test_missing_project_file_is_reported(tmp_path):
 def test_example_description_loads():
     folder = config.ROOT / "examples"
     assert "TypeScript" in load_project_context(folder)[0]
+
+
+def test_components_are_read_with_their_props(tmp_path, monkeypatch):
+    (tmp_path / "PROJECT.md").touch()
+    (tmp_path / "src").mkdir()
+    card = (
+        "interface CardProps {\n  name: string;\n}\n\n"
+        "export function Card({ name }: CardProps) {\n  return <p>{name}</p>;\n}"
+    )
+    (tmp_path / "src" / "Card.tsx").write_text(card, encoding="utf-8")
+    app = 'import { Card } from "./Card";\nexport function App() {}'
+    (tmp_path / "src" / "App.tsx").write_text(app, encoding="utf-8")
+
+    _, shown = load_project_context(tmp_path, "Change Card")
+    assert shown == {"src/Card.tsx", "src/App.tsx"}
+
+    monkeypatch.setattr("project_context.MAX_SOURCE_LENGTH", 0)
+    context, _ = load_project_context(tmp_path, "Change Card")
+    assert "name: string;" in context
+    assert "export function Card({ name }: CardProps)" in context
+    assert "<p>" not in context
