@@ -28,6 +28,9 @@ Files are kept in the target project only if the tests pass.
 6. Coder: implementation, at most three attempts
 7. Test run: decides whether the work is accepted
 
+If you reject a plan or tests, you can tell why. The agent then corrects its
+answer, as many times as you like. An empty reason stops the run.
+
 ## Getting started (Windows)
 
 Requires Python 3.12, Node.js and [Ollama](https://ollama.com).

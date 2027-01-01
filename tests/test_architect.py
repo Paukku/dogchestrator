@@ -46,3 +46,19 @@ def test_empty_requirement_never_reaches_the_model():
         analyze_requirement("  ", client, "context")
 
     assert client.calls == []
+
+
+def test_architect_gets_its_rejected_plan_and_the_reasons():
+    client = FakeClient()
+
+    analyze_requirement(
+        "Player creates a dog",
+        client,
+        "context",
+        reasons=["No extra checks", "Shorter"],
+        previous=RESULT,
+    )
+
+    user_prompt = client.calls[0][1]
+    assert "Add createDog" in user_prompt
+    assert "- No extra checks\n- Shorter" in user_prompt

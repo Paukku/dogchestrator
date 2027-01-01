@@ -11,17 +11,42 @@ class PipelineResult:
     last_error: str = ""
 
 
+def _repeat_until_approved(make, approve):
+    """Return the approved result, or None if a person stops."""
+    reasons = []
+    result = None
+    while True:
+        result = make(reasons, result)
+        reason = approve(result)
+        if reason is None:
+            return result
+        if not reason:
+            return None
+        # Earlier reasons stay, so that an old mistake does not come back.
+        reasons = reasons + [reason]
+
+
 def run_pipeline(
     requirement, plan, approve, write_tests, approve_tests, write_code, run_tests
 ):
-    plan_result = plan(requirement)
+    """Run the steps in order.
 
-    if not approve(plan_result):
+    approve and approve_tests return None to approve, or the reason for a
+    rejection. With a reason the agent tries again, without one the run stops.
+    """
+    plan_result = _repeat_until_approved(
+        lambda reasons, previous: plan(requirement, reasons, previous), approve
+    )
+    if plan_result is None:
         return PipelineResult(status="rejected")
 
-    tests = write_tests(requirement, plan_result)
-
-    if not approve_tests(tests):
+    tests = _repeat_until_approved(
+        lambda reasons, previous: write_tests(
+            requirement, plan_result, reasons, previous
+        ),
+        approve_tests,
+    )
+    if tests is None:
         return PipelineResult(status="tests_rejected")
 
     code = None

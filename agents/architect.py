@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 import config
 from llm.client import ModelClient, OllamaClient
 from project_context import load_project_context
@@ -41,8 +43,13 @@ def analyze_requirement(
     requirement: str,
     client: ModelClient | None = None,
     project_context: str | None = None,
+    reasons: Sequence[str] = (),
+    previous: ArchitectResult | None = None,
 ) -> ArchitectResult:
-    """Turn a requirement into a plan that fits the target project."""
+    """Turn a requirement into a plan that fits the target project.
+
+    reasons tell why a person rejected the previous plan and earlier ones.
+    """
 
     if not requirement.strip():
         raise ValueError("The requirement is empty.")
@@ -51,12 +58,20 @@ def analyze_requirement(
         client = OllamaClient(config.ARCHITECT_MODEL, num_ctx=config.NUM_CTX)
     if project_context is None:
         project_context, _ = load_project_context(
-            config.TARGET_PROJECT_DIR, requirement
+            config.TARGET_PROJECT_DIR, " ".join([requirement, *reasons])
         )
 
     user_prompt = (
         f"# Project description\n{project_context}\n\n"
         f"# Requirement\n{requirement}"
     )
+    if previous and reasons:
+        user_prompt += (
+            f"\n\n# Your previous plan\n{previous.model_dump_json(indent=2)}\n\n"
+            "# Why a person rejected it\n"
+            + "\n".join(f"- {reason}" for reason in reasons)
+            + "\n\nReturn the whole plan with these things corrected in every part "
+            "of it. Keep the rest."
+        )
 
     return client.generate(SYSTEM_PROMPT, user_prompt, ArchitectResult)

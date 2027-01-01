@@ -13,10 +13,10 @@ def run_with(test_results, approved=True, tests_approved=True):
 
     result = run_pipeline(
         "Luo koira",
-        plan=lambda requirement: "suunnitelma",
-        approve=lambda plan: approved,
-        write_tests=lambda requirement, plan: "testit",
-        approve_tests=lambda tests: tests_approved,
+        plan=lambda requirement, reasons, previous: "suunnitelma",
+        approve=lambda plan: None if approved else "",
+        write_tests=lambda requirement, plan, reasons, previous: "testit",
+        approve_tests=lambda tests: None if tests_approved else "",
         write_code=fake_write_code,
         run_tests=lambda code, tests: next(results),
     )
@@ -49,10 +49,10 @@ def test_unusable_answer_costs_one_attempt():
     results = iter(["virhe 1", ""])
     result = run_pipeline(
         "Luo koira",
-        plan=lambda requirement: "suunnitelma",
-        approve=lambda plan: True,
-        write_tests=lambda requirement, plan: "testit",
-        approve_tests=lambda tests: True,
+        plan=lambda requirement, reasons, previous: "suunnitelma",
+        approve=lambda plan: None,
+        write_tests=lambda requirement, plan, reasons, previous: "testit",
+        approve_tests=lambda tests: None,
         write_code=write_code,
         run_tests=lambda code, tests: next(results),
     )
@@ -88,3 +88,36 @@ def test_stops_after_three_failures():
     assert result.attempts == 3
     assert result.last_error == "virhe 3"
     assert len(received_errors) == 3
+
+
+def test_rejected_plan_and_tests_are_made_again_with_the_reasons():
+    calls = []
+    plan_answers = iter(["liian pitkä", "turha tarkistus", None])
+    test_answers = iter(["puuttuu raja", None])
+
+    def plan(requirement, reasons, previous):
+        calls.append((reasons, previous))
+        return f"suunnitelma {len(calls)}"
+
+    def write_tests(requirement, plan, reasons, previous):
+        calls.append((plan, reasons, previous))
+        return f"testit {len(calls)}"
+
+    result = run_pipeline(
+        "Luo koira",
+        plan=plan,
+        approve=lambda plan: next(plan_answers),
+        write_tests=write_tests,
+        approve_tests=lambda tests: next(test_answers),
+        write_code=lambda *arguments: "koodi",
+        run_tests=lambda code, tests: "",
+    )
+
+    assert result.status == "passed"
+    assert calls == [
+        ([], None),
+        (["liian pitkä"], "suunnitelma 1"),
+        (["liian pitkä", "turha tarkistus"], "suunnitelma 2"),
+        ("suunnitelma 3", [], None),
+        ("suunnitelma 3", ["puuttuu raja"], "testit 4"),
+    ]
