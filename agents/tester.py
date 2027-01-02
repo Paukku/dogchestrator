@@ -1,6 +1,6 @@
 import posixpath
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from pathlib import PurePosixPath
 
 import config
@@ -41,6 +41,7 @@ PAGE_CHECKS = [
     "toBeInTheDocument",
     "toBeDisabled",
     "toBeEnabled",
+    "toBeChecked",
     "toHaveTextContent",
     "toHaveValue",
     "toHaveDisplayValue",
@@ -169,8 +170,13 @@ def find_real_type_error(
         code = int(match[3])
 
         # Syntax errors, and objects that lack a field of an existing type.
-        if code < 2000 or code in (2739, 2741):
+        if code < 2000:
             found.append(error)
+        if code in (2739, 2740, 2741):
+            found.append(
+                f"{error} If the project description names a function that makes "
+                "such an object for tests, use it and do not write the object."
+            )
 
         # Tests find elements without knowing what kind they are.
         if code == 2339 and re.search(r"on type '(?:HTML\w*)?Element'", error):
@@ -227,7 +233,9 @@ def fix_name(file: SourceFile) -> SourceFile:
 
 
 def find_test_problem(
-    tests: TesterResult, allowed_checks: Sequence[str] = ALLOWED_CHECKS
+    tests: TesterResult,
+    allowed_checks: Sequence[str] = ALLOWED_CHECKS,
+    old_files: Collection[str] = (),
 ) -> str:
     """Return why the tests are not usable, or "" if no problem is found."""
     for file in tests.files:
@@ -250,8 +258,19 @@ def find_test_problem(
                 )
 
         module = "./" + re.sub(r"\.test\.tsx?$", "", name)
-        if not re.search(rf"from\s+['\"]{re.escape(module)}['\"]", file.content):
+        # An old test may test many files together, and have no file of its own.
+        if file.path not in old_files and not re.search(
+            rf"from\s+['\"]{re.escape(module)}['\"]", file.content
+        ):
             return f'{file.path} must import the tested code from "{module}".'
+
+        # The pages of both calls stay on the screen, so everything is found twice.
+        for test in re.split(r"^\s*(?:it|test)\(", file.content, flags=re.M)[1:]:
+            if len(re.findall(r"(?<![\w.])render\(", test)) > 1:
+                return (
+                    f"{file.path} calls render twice in one test. Split the test: "
+                    "call render once in each."
+                )
 
         # queryBy returns null if nothing is found, and null is defined.
         if re.search(r"queryBy\w+\(.*\)\)\.toBeDefined", file.content):
@@ -266,6 +285,50 @@ def find_test_problem(
                 "TypeScript prevents that, so remove the test."
             )
     return ""
+
+
+def fix_objects(file: SourceFile, sources: dict[str, str]) -> SourceFile:
+    """Make test objects with the function that the project has for them.
+
+    A project may have a function such as makeTestDog, which fills in the fields
+    of a Dog that a test does not give. Local models still write
+    "const dog: Dog = { name: 'Rex' }" and repeat it when told about the missing
+    fields. The object can be given to the function without a model.
+    """
+    content = file.content
+    for path, source in sources.items():
+        for name, kind in re.findall(r"^export function (makeTest(\w+))\(", source, re.M):
+            start = re.compile(rf"(?:const|let) \w+: {kind} = (?=\{{)")
+            position = 0
+            changed = False
+            while match := start.search(content, position):
+                position = match.end()
+                end = _find_closing_brace(content, position)
+                literal = content[position:end]
+                # "{ ...dog, age: 3 }" already has every field.
+                if end == -1 or re.match(r"\{\s*\.\.\.", literal):
+                    continue
+                content = f"{content[:position]}{name}({literal}){content[end:]}"
+                changed = True
+            if changed and not re.search(rf"import\s*\{{[^}}]*\b{name}\b", content):
+                module = posixpath.relpath(
+                    re.sub(r"\.tsx?$", "", path), posixpath.dirname(file.path)
+                )
+                if not module.startswith("."):
+                    module = f"./{module}"
+                content = f"import {{ {name} }} from '{module}';\n{content}"
+    return SourceFile(path=file.path, content=content)
+
+
+def _find_closing_brace(text: str, start: int) -> int:
+    """Return the index after the brace that closes the one at start, or -1."""
+    depth = 0
+    # Braces inside texts do not count.
+    for match in re.finditer(r"'[^'\n]*'|\"[^\"\n]*\"|[{}]", text[start:]):
+        depth += {"{": 1, "}": -1}.get(match[0], 0)
+        if depth == 0:
+            return start + match.end()
+    return -1
 
 
 def fix_imports(file: SourceFile, sources: dict[str, str]) -> SourceFile:
@@ -390,7 +453,7 @@ def write_tests(
         # Code that the Tester wrote is dropped. Writing it is the Coder's job.
         # So are old tests that it has not seen: it could only guess them.
         test_files = [
-            fix_quotes(fix_imports(file, sources))
+            fix_quotes(fix_imports(fix_objects(file, sources), sources))
             for file in map(fix_name, result.files)
             if file.path.endswith(TEST_ENDINGS)
             and posixpath.normpath(file.path) not in unseen
@@ -399,7 +462,7 @@ def write_tests(
         test_files = [f for f in kept if f.path not in new_paths] + test_files
         if test_files:
             result = TesterResult(files=test_files)
-            problem = find_test_problem(result, allowed_checks)
+            problem = find_test_problem(result, allowed_checks, sources)
         else:
             problem = (
                 "No usable test files. Return new files that end with "

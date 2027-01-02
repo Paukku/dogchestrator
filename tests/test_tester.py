@@ -8,6 +8,7 @@ from agents.tester import (
     find_unasked_error,
     find_unused,
     fix_imports,
+    fix_objects,
     fix_quotes,
     write_tests,
 )
@@ -295,8 +296,56 @@ def test_untyped_elements_and_unused_names_are_found():
     assert find_unused(["src/other.ts" + unused], tests) == ""
 
 
+def test_objects_are_made_with_the_function_of_the_project():
+    sources = {"src/domain/makeTestDog.ts": "export function makeTestDog(changes) {}"}
+    content = (
+        "const a: Dog = { name: '}', toy: { size: 1 } };\n"
+        "const b: Dog = { ...a, name: 'Rex' };\n"
+        "const c = { name: 'Rex' };"
+    )
+    file = SourceFile(path="src/components/Card.test.tsx", content=content)
+
+    fixed = fix_objects(file, sources)
+
+    assert fixed.content == (
+        "import { makeTestDog } from '../domain/makeTestDog';\n"
+        "const a: Dog = makeTestDog({ name: '}', toy: { size: 1 } });\n"
+        "const b: Dog = { ...a, name: 'Rex' };\n"
+        "const c = { name: 'Rex' };"
+    )
+    assert fix_objects(fixed, sources) == fixed
+    assert fix_objects(file, {}) == file
+
+
+# The code depends on how many fields are missing.
+@pytest.mark.parametrize("code", [2739, 2740, 2741])
+def test_missing_field_reminds_of_the_function_that_makes_objects(code):
+    path = "src/domain/createDog.test.ts"
+    error = f"{path}(3,7): error TS{code}: Property 'sex' is missing in type"
+
+    assert "use it" in find_real_type_error([error], RESULT, PLAN)
+
+
+def test_old_test_may_test_many_files_together():
+    path = "src/domain/kennelStory.test.ts"
+    story = make_result(GOOD_TEST, path)
+
+    assert "must import" in find_test_problem(story)
+    assert find_test_problem(story, old_files=[path]) == ""
+    client = FakeClient(story)
+    assert write_tests("Name it", PLAN, client, "", {path: GOOD_TEST}) == story
+
+
+def test_one_test_shows_a_page_only_once():
+    once = "it('a', () => {\n  render(<Dog />);\n  rerender(<Dog />);\n});\n"
+    twice = "it('b', () => {\n  render(<Dog />);\n  render(<Dog />);\n});\n"
+
+    assert find_test_problem(make_result(GOOD_TEST + once + once)) == ""
+    assert "render twice" in find_test_problem(make_result(GOOD_TEST + twice))
+
+
 def test_page_checks_need_jest_dom():
-    content = GOOD_TEST + "expect(button).toBeDisabled();"
+    content = GOOD_TEST + "expect(button).toBeDisabled(); expect(radio).toBeChecked();"
     page_test = make_result(content)
     client = FakeClient(page_test)
 
