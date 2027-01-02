@@ -162,6 +162,9 @@ def test_only_type_errors_that_code_cannot_solve_are_found():
     assert find_real_type_error([arguments], tests, PLAN) == ""
     assert "TS1005" in find_real_type_error([syntax], tests, PLAN)
 
+    name = "src/play.test.ts(1,5): error TS2593: Cannot find name 'beforeEach'."
+    assert "Import it" in find_real_type_error([name], tests, PLAN)
+
 
 def test_tester_fixes_type_errors():
     client = FakeClient(RESULT, RESULT)

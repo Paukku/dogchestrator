@@ -44,6 +44,48 @@ def test_invalid_json_is_a_model_error(monkeypatch):
         OllamaClient("some-model").generate("system", "user", Answer)
 
 
+def fake_failures(monkeypatch, count, status_code):
+    """Make the first calls fail. Returns a list that gets an item for each call."""
+    fake_ollama(monkeypatch, '{"text": "hi"}')
+    answer = client_module.ollama.chat
+    calls = []
+
+    def chat(**kwargs):
+        calls.append(kwargs)
+        if len(calls) <= count:
+            raise client_module.ollama.ResponseError("closed", status_code)
+        return answer(**kwargs)
+
+    monkeypatch.setattr(client_module.ollama, "chat", chat)
+    monkeypatch.setattr(client_module.time, "sleep", lambda seconds: None)
+    return calls
+
+
+def test_asks_again_if_the_model_stops(monkeypatch):
+    calls = fake_failures(monkeypatch, 3, 500)
+
+    answer = OllamaClient("some-model").generate("system", "user", Answer)
+
+    assert answer == Answer(text="hi")
+    assert len(calls) == 4
+
+
+def test_gives_up_if_the_model_always_stops(monkeypatch):
+    calls = fake_failures(monkeypatch, 9, 500)
+
+    with pytest.raises(ModelError, match="failed 4 times"):
+        OllamaClient("some-model").generate("system", "user", Answer)
+    assert len(calls) == 4
+
+
+def test_does_not_repeat_a_wrong_request(monkeypatch):
+    calls = fake_failures(monkeypatch, 9, 404)
+
+    with pytest.raises(client_module.ollama.ResponseError):
+        OllamaClient("some-model").generate("system", "user", Answer)
+    assert len(calls) == 1
+
+
 def test_cut_off_answer_is_a_model_error(monkeypatch):
     fake_ollama(monkeypatch, '{"text": "h', done_reason="length")
 
