@@ -272,7 +272,8 @@ def find_test_problem(
             if len(re.findall(r"(?<![\w.])render\(", test)) > 1:
                 return (
                     f"{file.path} calls render twice in one test. Split the test: "
-                    "call render once in each."
+                    "call render once in each. To show new props in the same test, "
+                    "write const { rerender } = render(...) and call rerender(...)."
                 )
 
         # queryBy returns null if nothing is found, and null is defined.
